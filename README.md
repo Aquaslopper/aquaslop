@@ -22,11 +22,19 @@ A tiny, browser-based roleplay game set in the world of *KonoSuba*. Chat with Aq
 - **Watch the mood swings** — follow Aqua's changing moods, desires, and other character-state indicators as you play.
 - **Enjoy the little details** — location flavor, character cameos, and Aqua's very important artistic contributions.
 
-> Aqua's authored dialogue and local game logic remain in control. An optional TinyAI v8 selector can rank existing lines for ordinary chat; it does not write or alter dialogue. No paid API, account, or remote inference service is used. The current session resets when the page is reloaded.
+> Aqua's authored dialogue and local game logic remain in control. TinyAI v8 helps choose existing lines for ordinary chat; it does not write or alter dialogue. No paid API, account, or remote inference service is used.
 
-### Optional TinyAI line selection
+### TinyAI line selection
 
-Use **TinyAI On/Off** in the chat header to opt in. It is off by default and loads its approximately **1.26 MiB** model bundle from this site only when first needed. Ranking runs in a browser worker; only the current message and the trigger's authored line options are sent to it, with no conversation history. The selector returns an index into that fixed line menu, never free-form text. If inference fails, Aqua's normal authored dialogue selection takes over. The existing game code continues to control triggers, mood, memory, quests, movement, battles, and purchases. Turning it off leaves the original selection path unchanged.
+TinyAI is **on by default** in a new session. Use **TinyAI On/Off** in the chat header to switch it off or back on. The tab remembers your choice across reloads.
+
+The browser loads the approximately **1.26 MiB** bundle from this site only when it first needs to rank lines. The worker sees only the current message and a short list of authored replies, not the conversation history. It returns the index of a reply, never free-form text. If TinyAI is off or ranking fails, Aqua uses her normal line selection. The game still controls triggers, mood, memory, quests, movement, battles, and purchases.
+
+### Local chat topic matching
+
+When the game’s explicit rules find no topic, a small English matcher uses [NLP.js similarity](https://github.com/axa-group/nlp.js/tree/master/packages/similarity) to compare the message with example phrases. Try **“I’m starving”** (food), **“I could use a nap”** (rest), or **“Good morning, Aqua!”** (greeting). Open **Memory** to see the topic recorded for the exchange.
+
+A match narrows the list of authored replies, even with TinyAI switched off. If the wording is negated or there’s no clear winning topic, Aqua keeps her usual generic dialogue. Guesses never become commands: they don’t change Aqua’s desires, spend Eris, start quests, or move the player. Matching runs in the browser without an API or extra model download. The examples live in `src/engine/chatIntent.ts`.
 
 ## 🚀 Run it locally
 
@@ -39,7 +47,7 @@ npm ci
 npm run dev
 ```
 
-Vite prints a local URL in the terminal. Open it in your browser to play.
+Vite prints a local URL in the terminal. Open it in your browser to play. Run `npm test` to check chat topic matching and authored-line selection (Node.js 22.6+).
 
 ### Build for production
 

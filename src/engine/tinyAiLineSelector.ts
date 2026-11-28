@@ -17,7 +17,8 @@ function releaseWorker() {
 
 function getWorker(): Worker {
   if (!worker) {
-    const url = new URL(`${import.meta.env.BASE_URL}tinyai-v8/worker.js`, window.location.origin);
+    // The single-file build uses a relative base, including on GitHub Pages at /aquaslop/.
+    const url = new URL(`${import.meta.env.BASE_URL}tinyai-v8/worker.js`, document.baseURI);
     worker = new Worker(url, { type: "classic", name: "tinyai-local-line-selector" });
     worker.onmessage = (event: MessageEvent<WorkerReply>) => {
       const { id, choice, error } = event.data || {};

@@ -5,11 +5,12 @@ import {
   ScrollText, MessageCircle, Eye, Flame, WandSparkles
 } from "lucide-react";
 import { LOCATIONS, LOCATION_ROUTES, QUEST_BOARD_POSTINGS, SHOPS, ASCII_ARTS, NPC_LINES, MONSTERS, TACTICALS, PRE_SESSION, type QuestPosting } from "./engine/data";
-import { weightedAquaRoll, userRoll, pick, intoxicationLevel, applyIntoxication, analyze, selectDialogueLine, dialogueLineOptions, INITIAL_DESIRES, advanceDesires, dominantDesire, planAutonomy, parseDrinkOffer, parseErisGift, ARRIVAL_LINES, type AutonomyPlan, type WantItem } from "./engine/logic";
+import { weightedAquaRoll, userRoll, pick, intoxicationLevel, applyIntoxication, interpretChatInput, selectDialogueLine, dialogueLineOptions, INITIAL_DESIRES, advanceDesires, dominantDesire, planAutonomy, parseDrinkOffer, parseErisGift, ARRIVAL_LINES, type AutonomyPlan, type Trigger, type WantItem } from "./engine/logic";
+import type { ChatTopic } from "./engine/chatIntent";
 import { requestTinyAiLineChoice } from "./engine/tinyAiLineSelector";
 
 type Msg =
-  | { id: number; kind: "user"; text: string }
+  | { id: number; kind: "user"; text: string; topics: Trigger[] }
   | { id: number; kind: "aqua"; text: string; mood?: string; suggestedLocation?: string; autonomyPlan?: AutonomyPlan }
   | { id: number; kind: "wallet"; title: string; lines: string[]; aqua: number; user: number }
   | { id: number; kind: "shop"; shopId: string }
@@ -59,7 +60,7 @@ export default function App() {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
-  const [tinyAiEnabled, setTinyAiEnabled] = useState(() => readSessionValue("aqua-tinyai-enabled", false));
+  const [tinyAiEnabled, setTinyAiEnabled] = useState(() => readSessionValue("aqua-tinyai-enabled", true));
   const [aquaWallet, setAquaWallet] = useState(() => (Math.floor(Math.random() * 7) + 2) * 100);
   const [userWallet, setUserWallet] = useState(1000);
   const [drinks, setDrinks] = useState(5);
@@ -166,8 +167,7 @@ export default function App() {
   const add = (m: Msg) => {
     setMessages((current) => [...current, m]);
     if (m.kind === "user") {
-      const topics = analyze(m.text).filter((topic) => topic !== "generic").slice(0, 3);
-      setConversationCache((current) => [...current, { id: m.id, kind: "exchange" as const, summary: m.text.slice(0, 400), replies: [], location: location.name, mood, topics }].slice(-6));
+      setConversationCache((current) => [...current, { id: m.id, kind: "exchange" as const, summary: m.text.slice(0, 400), replies: [], location: location.name, mood, topics: m.topics }].slice(-6));
     } else if (m.kind === "aqua") {
       setConversationCache((current) => {
         if (!current.length) return current;
@@ -183,7 +183,7 @@ export default function App() {
     setConversationCache((current) => [...current, { id: nid(), kind: "event" as const, summary, replies: [], location: location.name, mood, topics: ["quest"] }].slice(-6));
   }
 
-  function updateTracks(triggers: ReturnType<typeof analyze>) {
+  function updateTracks(triggers: Trigger[]) {
     let irr = irritation, eg = ego, fr = fear, gr = greed;
     let newMood = mood;
     const negative = triggers.some((t) => ["useless", "insult", "undead", "axis_insult", "ignored"].includes(t));
@@ -256,10 +256,13 @@ export default function App() {
     return primary;
   }
 
-  function aquaLineFor(triggers: string[], tracks: { irr: number; eg: number; fr: number; gr: number; newMood: string }, preferredText?: string): { text: string; mood?: string } {
+  function aquaLineFor(
+    triggers: Trigger[], tracks: ReturnType<typeof updateTracks>,
+    { preferredText, topicHint }: { preferredText?: string; topicHint?: ChatTopic } = {},
+  ): { text: string; mood?: string } {
     const primary = primaryTriggerFor(triggers);
     const recentReplies = conversationCache.flatMap((entry) => entry.replies).slice(-12);
-    const selectedLine = selectDialogueLine(primary, tracks, desires, tracks.newMood, recentReplies, preferredText);
+    const selectedLine = selectDialogueLine(primary, tracks, desires, tracks.newMood, recentReplies, preferredText, topicHint);
     if (selectedLine.desire && selectedLine.desire !== "NONE") {
       const desireKey = selectedLine.desire.toLowerCase() as keyof typeof INITIAL_DESIRES;
       setDesires((current) => ({ ...current, [desireKey]: Math.min(100, current[desireKey] + 3) }));
@@ -679,7 +682,9 @@ export default function App() {
     const replyEpoch = replyEpochRef.current;
     const cancelsAutoTravel = /(?:^|\b)(?:wait|hold on|stay here|don't go|do not go|not yet)(?:\b|$)/i.test(text);
     if (cancelsAutoTravel) autoTravelTokenRef.current += 1;
-    add({ id: nid(), kind: "user", text });
+    const { triggers, topicHint } = interpretChatInput(text);
+    const topics = topicHint ? [topicHint] : triggers.filter((topic) => topic !== "generic").slice(0, 3);
+    add({ id: nid(), kind: "user", text, topics });
     setTyping(true);
     const newExchanges = exchanges + 1;
     setExchanges(newExchanges);
@@ -706,7 +711,6 @@ export default function App() {
     }
     if (!hasDrink && newSince > 0 && newSince % 5 === 0) setDrinks((count) => Math.max(0, count - 10));
 
-    const triggers = analyze(text);
     const tracks = updateTracks(triggers);
 
     // Allow the player to declare their starting purse on the opening turn.
@@ -836,10 +840,10 @@ export default function App() {
     const selectedNpc = namedNpc || pick(NPC_LINES);
     scheduleTimeout(() => {
       void (async () => {
-        const primary = primaryTriggerFor(triggers);
+        const lineTopic = topicHint ?? primaryTriggerFor(triggers);
         const recentReplies = conversationCache.flatMap((entry) => entry.replies).slice(-12);
         const lineOptions = tinyAiEnabled && !autonomyPlan
-          ? sampleAuthoredLines(dialogueLineOptions(primary, recentReplies), 4, `${primary}:${text}:${newExchanges}`)
+          ? sampleAuthoredLines(dialogueLineOptions(lineTopic, recentReplies), 4, `${lineTopic}:${text}:${newExchanges}`)
           : [];
         const choice = lineOptions.length > 1
           ? await requestTinyAiLineChoice(text, lineOptions)
@@ -848,11 +852,11 @@ export default function App() {
         const preferredText = choice !== null && choice >= 0 && choice < lineOptions.length
           ? lineOptions[choice]
           : undefined;
-        // TinyAI can only rank existing lines for this authored trigger. The game still
+        // TinyAI can only rank existing lines for this dialogue topic. The game still
         // owns the trigger, mood, quest, movement, combat, economy, and desire logic.
         const response = autonomyPlan
           ? { text: applyIntoxication(autonomyPlan.text, drinks), mood: `Desire: ${autonomyPlan.desire} · ${autonomyPlan.category}` }
-          : aquaLineFor(triggers, tracks, preferredText);
+          : aquaLineFor(triggers, tracks, { preferredText, topicHint });
         setTyping(false);
         const planMessageId = nid();
         add({ id: planMessageId, kind: "aqua", text: response.text, mood: response.mood ?? tracks.newMood, autonomyPlan });
