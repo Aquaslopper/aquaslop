@@ -1,3 +1,5 @@
+import { LINES as AUTHORED_LINES, type Desire, type Line as AuthoredLine, type Track } from "./authoredLines.ts";
+
 export function weightedAquaRoll(): number {
   const r = Math.random() * 100;
   if (r < 30) return 1;
@@ -63,6 +65,7 @@ export function analyze(input: string): Trigger[] {
   if (/(shop|merchant|store|price|how much is|show me what)/.test(t)) out.push("shop");
   if (/(debt|owe|tab|50,000|spent.*money)/.test(t)) out.push("debt");
   if (/(challenge|contest|bet you|race|duel)/.test(t)) out.push("challenge");
+  if (/(ignore (?:you|her|aqua)|ignores? (?:you|her|aqua)|walk(?:s|ing)? away|not listening|leave (?:you|her|aqua) alone)/.test(t)) out.push("ignored");
   if (/(read|reading|notice|sign|book|quest board)/.test(t)) out.push("reading");
   if (/(people|crowd|friend|follower|party|talk to|meet)/.test(t)) out.push("social");
   if (/(stone|shiny|pretty thing|bead|hairpin|manatite|treasure)/.test(t)) out.push("material");
@@ -161,7 +164,7 @@ export function parseDrinkOffer(text: string): DrinkOffer | null {
   return { name: "Decent Wine", price: 300, drinks: 2 };
 }
 
-export const LINES: Record<string, string[]> = {
+const BASE_LINES: Record<string, string[]> = {
   praise: [
     "Hmph! Of course it was! What did you expect from the Goddess of Water herself? You should be praising me more often! Now, bow down and worship! A-ha-ha-ha!",
     "Naturally! A goddess such as myself deserves all the praise in the world! Tell me more! Tell me I'm the greatest! I demand it!",
@@ -281,6 +284,57 @@ export const LINES: Record<string, string[]> = {
     "Hmph! Whatever! A goddess doesn't need to understand everything! Just praise me and let's go somewhere interesting!",
   ],
 };
+
+type DialogueState = { irr: number; eg: number; fr: number; gr: number };
+type DialogueCandidate = { text: string; mood?: string; desire?: Desire; track?: Track };
+
+const AUTHORED_BY_TRIGGER = AUTHORED_LINES.reduce<Record<string, AuthoredLine[]>>((groups, line) => {
+  (groups[line.trigger] ??= []).push(line);
+  return groups;
+}, {});
+
+const TRIGGER_KEYS = new Set([...Object.keys(BASE_LINES), ...Object.keys(AUTHORED_BY_TRIGGER)]);
+export const LINES: Record<string, string[]> = Object.fromEntries(
+  [...TRIGGER_KEYS].map((trigger) => [
+    trigger,
+    [...(BASE_LINES[trigger] ?? []), ...(AUTHORED_BY_TRIGGER[trigger] ?? []).map((line) => line.text)],
+  ]),
+);
+
+/** Select from the original and user-authored dialogue, favoring tags that fit the current state. */
+export function selectDialogueLine(
+  trigger: string,
+  tracks: DialogueState,
+  desires: DesireLevels,
+): DialogueCandidate {
+  const candidates: DialogueCandidate[] = [
+    ...(BASE_LINES[trigger] ?? BASE_LINES.generic).map((text) => ({ text })),
+    ...(AUTHORED_BY_TRIGGER[trigger] ?? []).map(({ text, mood, desire, track }) => ({ text, mood, desire, track })),
+  ];
+  if (!candidates.length) return { text: pick(BASE_LINES.generic) };
+
+  const trackValues: Record<Track, number> = {
+    IRRITATION: tracks.irr,
+    EGO: tracks.eg,
+    FEAR: tracks.fr,
+    GREED: tracks.gr,
+  };
+  const desireValues = desires as Record<string, number>;
+  const weighted = candidates.map((candidate) => {
+    const trackWeight = candidate.track ? trackValues[candidate.track] * 0.15 : 0;
+    const desireWeight = candidate.desire && candidate.desire !== "NONE"
+      ? (desireValues[candidate.desire.toLowerCase()] ?? 0) * 0.004
+      : 0;
+    return { candidate, weight: 1 + trackWeight + desireWeight };
+  });
+  const total = weighted.reduce((sum, item) => sum + item.weight, 0);
+  let roll = Math.random() * total;
+  for (const item of weighted) {
+    roll -= item.weight;
+    if (roll < 0) return item.candidate;
+  }
+  return weighted[weighted.length - 1].candidate;
+}
 
 export const BOREDOM_DESIRES = [
   { type: "going_somewhere", text: "I'm bored! Let's go somewhere! The Hot Springs! The Shopping District! Somewhere interesting! A goddess cannot stay in one place!", location: "hotsprings" },

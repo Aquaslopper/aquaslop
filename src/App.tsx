@@ -5,7 +5,7 @@ import {
   ScrollText, MessageCircle, Eye, Flame
 } from "lucide-react";
 import { LOCATIONS, SHOPS, ASCII_ARTS, NPC_LINES, MONSTERS, TACTICALS, PRE_SESSION } from "./engine/data";
-import { weightedAquaRoll, userRoll, pick, intoxicationLevel, applyIntoxication, analyze, LINES, INITIAL_DESIRES, advanceDesires, dominantDesire, desirePrompt, parseDrinkOffer, parseErisGift, ARRIVAL_LINES } from "./engine/logic";
+import { weightedAquaRoll, userRoll, pick, intoxicationLevel, applyIntoxication, analyze, selectDialogueLine, INITIAL_DESIRES, advanceDesires, dominantDesire, desirePrompt, parseDrinkOffer, parseErisGift, ARRIVAL_LINES } from "./engine/logic";
 
 type Msg =
   | { id: number; kind: "user"; text: string }
@@ -92,11 +92,12 @@ export default function App() {
   function updateTracks(triggers: ReturnType<typeof analyze>) {
     let irr = irritation, eg = ego, fr = fear, gr = greed;
     let newMood = mood;
-    const negative = triggers.some((t) => ["useless", "insult", "undead", "axis_insult"].includes(t));
+    const negative = triggers.some((t) => ["useless", "insult", "undead", "axis_insult", "ignored"].includes(t));
     const positive = triggers.some((t) => ["praise", "flirt", "alcohol_offer", "axis_praise"].includes(t));
 
     if (triggers.includes("useless")) { irr = Math.min(4, irr + 2); newMood = "Crying / Indignant"; }
     else if (triggers.includes("insult")) { irr = Math.min(4, irr + 1); newMood = "Huffy"; }
+    else if (triggers.includes("ignored")) { irr = Math.min(4, irr + 1); newMood = "Indignant / Attention-Seeking"; }
     if (triggers.includes("praise") || triggers.includes("flirt")) {
       eg = Math.min(3, eg + 1); irr = Math.max(0, irr - 1);
       newMood = eg >= 3 ? "Full Goddess Mode" : eg === 2 ? "Boastful" : "Smug";
@@ -117,7 +118,7 @@ export default function App() {
     if (triggers.includes("rest")) newMood = "Tired / Longing for Home";
 
     // Each track cools off only when its own triggers stop; moods linger briefly between turns.
-    if (!triggers.some((t) => ["useless", "insult", "axis_insult"].includes(t))) irr = Math.max(0, irr - 1);
+    if (!triggers.some((t) => ["useless", "insult", "axis_insult", "ignored"].includes(t))) irr = Math.max(0, irr - 1);
     if (!triggers.includes("undead")) fr = Math.max(0, fr - 1);
     if (!triggers.some((t) => ["praise", "flirt"].includes(t))) eg = Math.max(0, eg - 1);
     if (!triggers.some((t) => ["money", "shop"].includes(t))) gr = Math.max(0, gr - 1);
@@ -133,12 +134,13 @@ export default function App() {
     return { irr, eg, fr, gr, newMood, desires: nextDesires };
   }
 
-  function aquaLineFor(triggers: string[], tracks: { irr: number; eg: number; fr: number }): string {
+  function aquaLineFor(triggers: string[], tracks: { irr: number; eg: number; fr: number; gr: number }): { text: string; mood?: string } {
     let primary = triggers[0] || "generic";
     // priority overrides
     if (triggers.includes("useless")) primary = "useless";
     else if (triggers.includes("alcohol_offer")) primary = "alcohol_offer";
     else if (triggers.includes("axis_insult")) primary = "axis_insult";
+    else if (triggers.includes("ignored")) primary = "ignored";
     else if (triggers.includes("undead")) primary = "undead";
     else if (triggers.includes("pervert")) primary = "pervert";
     else if (triggers.includes("eris")) primary = "eris";
@@ -158,7 +160,12 @@ export default function App() {
     else if (triggers.includes("axis_praise")) primary = "axis_praise";
     else if (triggers.includes("greeting")) primary = "greeting";
 
-    let base = pick(LINES[primary] || LINES.generic);
+    const selectedLine = selectDialogueLine(primary, tracks, desires);
+    if (selectedLine.desire && selectedLine.desire !== "NONE") {
+      const desireKey = selectedLine.desire.toLowerCase() as keyof typeof INITIAL_DESIRES;
+      setDesires((current) => ({ ...current, [desireKey]: Math.min(100, current[desireKey] + 3) }));
+    }
+    let base = selectedLine.text;
     // escalation flavor
     if (tracks.irr >= 3 && primary !== "useless") base = "UWAAAAAAH! Everyone is so MEAN! " + base;
     else if (tracks.irr === 2) base = "How DARE you?! " + base;
@@ -174,8 +181,8 @@ export default function App() {
     base = applyIntoxication(base, drinks);
     // ensure max 8 sentences - our lines are short, trim if needed
     const sentences = base.split(/(?<=[.!?])\s+/);
-    if (sentences.length > 8) return sentences.slice(0, 8).join(" ");
-    return base;
+    if (sentences.length > 8) base = sentences.slice(0, 8).join(" ");
+    return { text: base, mood: selectedLine.mood };
   }
 
   function handleDiceRoll(currentDice: NonNullable<typeof dice>) {
@@ -449,7 +456,8 @@ export default function App() {
     if (triggers.includes("shop") && location.shop) {
       setTyping(false);
       add({ id: nid(), kind: "shop", shopId: location.shop });
-      scheduleTimeout(() => add({ id: nid(), kind: "aqua", text: aquaLineFor(triggers, tracks), mood: tracks.newMood }), 400);
+      const response = aquaLineFor(triggers, tracks);
+      scheduleTimeout(() => add({ id: nid(), kind: "aqua", text: response.text, mood: response.mood ?? tracks.newMood }), 400);
       return;
     }
     if (triggers.includes("shop") && !location.shop) {
@@ -495,7 +503,8 @@ export default function App() {
         setUserWallet(oldU - offer.price);
         setDrinks((d) => d + offer.drinks);
         setHasDrink(true); setSinceDrink(0);
-        add({ id: nid(), kind: "aqua", text: aquaLineFor(triggers, tracks), mood: "Overjoyed" });
+        const response = aquaLineFor(triggers, tracks);
+        add({ id: nid(), kind: "aqua", text: response.text, mood: response.mood ?? "Overjoyed" });
         scheduleTimeout(() => add({ id: nid(), kind: "wallet", title: "💰 PURCHASE — DRINK", lines: [`${offer.name}  -${offer.price}`, `(for Aqua)`, `You: ${oldU} → ${oldU - offer.price} Eris`], aqua: aquaWallet, user: oldU - offer.price }), 400);
         return;
       }
@@ -524,9 +533,11 @@ export default function App() {
     const selectedNpc = namedNpc || pick(NPC_LINES);
     scheduleTimeout(() => {
       setTyping(false);
-      const line = boredomMsg || aquaLineFor(triggers, tracks);
-      add({ id: nid(), kind: "aqua", text: boredomMsg ? applyIntoxication(line, drinks) : line, mood: boredomMsg ? `Desire: ${dominantDesire(tracks.desires, locationId, hasDrink)}` : tracks.newMood, suggestedLocation });
-      if (!shouldBattle && location.outside && !battle && battleCooldown === 0 && pendingBattleRef.current === 0 && /(monster|cabbage|crocodile|undead|skeleton|slime|boar)/i.test(line) && Math.random() < 0.45) {
+      const response = boredomMsg
+        ? { text: applyIntoxication(boredomMsg, drinks), mood: `Desire: ${dominantDesire(tracks.desires, locationId, hasDrink)}` }
+        : aquaLineFor(triggers, tracks);
+      add({ id: nid(), kind: "aqua", text: response.text, mood: response.mood ?? tracks.newMood, suggestedLocation });
+      if (!shouldBattle && location.outside && !battle && battleCooldown === 0 && pendingBattleRef.current === 0 && /(monster|cabbage|crocodile|undead|skeleton|slime|boar)/i.test(response.text) && Math.random() < 0.45) {
         pendingBattleRef.current = 1 + Math.floor(Math.random() * 2);
       }
       if (shouldNpc) {
