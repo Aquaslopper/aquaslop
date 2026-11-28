@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import {
   Droplets, Coins, Wine, MapPin, Palette, Heart,
   Brain, RefreshCw, Send, ChevronDown, ChevronUp,
-  ScrollText, MessageCircle, Eye, Flame
+  ScrollText, MessageCircle, Eye, Flame, WandSparkles
 } from "lucide-react";
 import { LOCATIONS, LOCATION_ROUTES, QUEST_BOARD_POSTINGS, SHOPS, ASCII_ARTS, NPC_LINES, MONSTERS, TACTICALS, PRE_SESSION, type QuestPosting } from "./engine/data";
-import { weightedAquaRoll, userRoll, pick, intoxicationLevel, applyIntoxication, analyze, selectDialogueLine, INITIAL_DESIRES, advanceDesires, dominantDesire, planAutonomy, parseDrinkOffer, parseErisGift, ARRIVAL_LINES, type AutonomyPlan, type WantItem } from "./engine/logic";
+import { weightedAquaRoll, userRoll, pick, intoxicationLevel, applyIntoxication, analyze, selectDialogueLine, dialogueLineOptions, INITIAL_DESIRES, advanceDesires, dominantDesire, planAutonomy, parseDrinkOffer, parseErisGift, ARRIVAL_LINES, type AutonomyPlan, type WantItem } from "./engine/logic";
+import { requestTinyAiLineChoice } from "./engine/tinyAiLineSelector";
 
 type Msg =
   | { id: number; kind: "user"; text: string }
@@ -36,6 +37,14 @@ const nid = () => idCounter++;
 
 const DICE_FACE = ["", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
 
+function sampleAuthoredLines(lines: string[], limit: number, seed: string): string[] {
+  if (lines.length <= limit) return lines;
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) hash = Math.imul(hash ^ seed.charCodeAt(i), 16777619);
+  const start = (hash >>> 0) % lines.length;
+  return Array.from({ length: limit }, (_, offset) => lines[(start + offset) % lines.length]);
+}
+
 function readSessionValue<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
   try {
@@ -50,6 +59,7 @@ export default function App() {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
+  const [tinyAiEnabled, setTinyAiEnabled] = useState(() => readSessionValue("aqua-tinyai-enabled", false));
   const [aquaWallet, setAquaWallet] = useState(() => (Math.floor(Math.random() * 7) + 2) * 100);
   const [userWallet, setUserWallet] = useState(1000);
   const [drinks, setDrinks] = useState(5);
@@ -92,6 +102,7 @@ export default function App() {
   const pendingNpcRef = useRef(0);
   const locationRef = useRef(locationId);
   const autoTravelTokenRef = useRef(0);
+  const replyEpochRef = useRef(0);
   const fulfilledWantsRef = useRef(new Set<number>());
   const timersRef = useRef<number[]>([]);
   const scheduleTimeout = (callback: () => void, delay: number) => {
@@ -123,6 +134,14 @@ export default function App() {
       // The simulation continues normally if browser storage is unavailable.
     }
   }, [conversationCache, activeQuest, locationId]);
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem("aqua-tinyai-enabled", JSON.stringify(tinyAiEnabled));
+    } catch {
+      // The wording layer remains optional if browser storage is unavailable.
+    }
+  }, [tinyAiEnabled]);
 
   useEffect(() => {
     // Restore a small in-character callback from the local session cache on reload.
@@ -209,9 +228,9 @@ export default function App() {
     return { irr, eg, fr, gr, newMood, desires: nextDesires };
   }
 
-  function aquaLineFor(triggers: string[], tracks: { irr: number; eg: number; fr: number; gr: number; newMood: string }): { text: string; mood?: string } {
+  function primaryTriggerFor(triggers: string[]): string {
     let primary = triggers[0] || "generic";
-    // priority overrides
+    // Priority overrides are authored game logic, not model decisions.
     if (triggers.includes("useless")) primary = "useless";
     else if (triggers.includes("alcohol_offer")) primary = "alcohol_offer";
     else if (triggers.includes("axis_insult")) primary = "axis_insult";
@@ -234,9 +253,13 @@ export default function App() {
     else if (triggers.includes("insult")) primary = "insult";
     else if (triggers.includes("axis_praise")) primary = "axis_praise";
     else if (triggers.includes("greeting")) primary = "greeting";
+    return primary;
+  }
 
+  function aquaLineFor(triggers: string[], tracks: { irr: number; eg: number; fr: number; gr: number; newMood: string }, preferredText?: string): { text: string; mood?: string } {
+    const primary = primaryTriggerFor(triggers);
     const recentReplies = conversationCache.flatMap((entry) => entry.replies).slice(-12);
-    const selectedLine = selectDialogueLine(primary, tracks, desires, tracks.newMood, recentReplies);
+    const selectedLine = selectDialogueLine(primary, tracks, desires, tracks.newMood, recentReplies, preferredText);
     if (selectedLine.desire && selectedLine.desire !== "NONE") {
       const desireKey = selectedLine.desire.toLowerCase() as keyof typeof INITIAL_DESIRES;
       setDesires((current) => ({ ...current, [desireKey]: Math.min(100, current[desireKey] + 3) }));
@@ -653,6 +676,7 @@ export default function App() {
   function processUser(raw: string) {
     const text = raw.trim();
     if (!text) return;
+    const replyEpoch = replyEpochRef.current;
     const cancelsAutoTravel = /(?:^|\b)(?:wait|hold on|stay here|don't go|do not go|not yet)(?:\b|$)/i.test(text);
     if (cancelsAutoTravel) autoTravelTokenRef.current += 1;
     add({ id: nid(), kind: "user", text });
@@ -811,44 +835,60 @@ export default function App() {
     const shouldNpc = directlyAddressesNpc || (npcDue && location.crowded && npcCooldown === 0);
     const selectedNpc = namedNpc || pick(NPC_LINES);
     scheduleTimeout(() => {
-      setTyping(false);
-      const response = autonomyPlan
-        ? { text: applyIntoxication(autonomyPlan.text, drinks), mood: `Desire: ${autonomyPlan.desire} · ${autonomyPlan.category}` }
-        : aquaLineFor(triggers, tracks);
-      const planMessageId = nid();
-      add({ id: planMessageId, kind: "aqua", text: response.text, mood: response.mood ?? tracks.newMood, autonomyPlan });
-      if (autonomyPlan && !shouldBattle) {
-        const travelToken = ++autoTravelTokenRef.current;
-        scheduleTimeout(() => {
-          if (autoTravelTokenRef.current === travelToken) startAutonomy(autonomyPlan!);
-        }, 1100);
-      }
-      if (!shouldBattle && location.outside && !battle && battleCooldown === 0 && pendingBattleRef.current === 0 && /(monster|cabbage|crocodile|undead|skeleton|slime|boar)/i.test(response.text) && Math.random() < 0.45) {
-        pendingBattleRef.current = 1 + Math.floor(Math.random() * 2);
-      }
-      if (shouldNpc) {
-        scheduleTimeout(() => {
-          add({ id: nid(), kind: "npc", name: selectedNpc.name, text: selectedNpc.text, mood: selectedNpc.mood });
-          if (location.crowded) setNpcCooldown(3);
-          pendingNpcRef.current = 0;
-        }, 500);
-      }
-      if (shouldBattle) {
-        scheduleTimeout(() => {
-          const monster = pick(MONSTERS);
-          const max = monster.name.includes("Golem") || monster.name.includes("Crocodile") ? 4 : 3;
-          const monsterHp = monster.name.includes("Golem") ? 4 : monster.name.includes("Crocodile") ? 3 : 2;
-          setBattle({ monster, round: 1, max, monsterHp, aquaHp: 3, userHp: 3 });
-          add({ id: nid(), kind: "battle", monster: monster.name, desc: monster.desc, round: 1, max, aquaHp: "3/3", userHp: "3/3", commands: TACTICALS[0] });
-          add({ id: nid(), kind: "aqua", text: `AAAAAA!! A ${monster.name}! It's here! Aqua's Tactical Commands for you, mortal! Choose 1, 2, or 3! And protect me!`, mood: "Panicking" });
-          setFear(2); setMood("Panicking");
-          pendingBattleRef.current = 0;
-        }, 900);
-      }
-      // if aqua at zero, mooching flavor
-      if (aquaWallet <= 0 && Math.random() < 0.4) {
-        scheduleTimeout(() => add({ id: nid(), kind: "aqua", text: "You know... a TRULY generous person would buy a goddess a drink... Just saying... A goddess is very thirsty...", mood: "Mooching" }), 600);
-      }
+      void (async () => {
+        const primary = primaryTriggerFor(triggers);
+        const recentReplies = conversationCache.flatMap((entry) => entry.replies).slice(-12);
+        const lineOptions = tinyAiEnabled && !autonomyPlan
+          ? sampleAuthoredLines(dialogueLineOptions(primary, recentReplies), 4, `${primary}:${text}:${newExchanges}`)
+          : [];
+        const choice = lineOptions.length > 1
+          ? await requestTinyAiLineChoice(text, lineOptions)
+          : null;
+        if (replyEpoch !== replyEpochRef.current) return;
+        const preferredText = choice !== null && choice >= 0 && choice < lineOptions.length
+          ? lineOptions[choice]
+          : undefined;
+        // TinyAI can only rank existing lines for this authored trigger. The game still
+        // owns the trigger, mood, quest, movement, combat, economy, and desire logic.
+        const response = autonomyPlan
+          ? { text: applyIntoxication(autonomyPlan.text, drinks), mood: `Desire: ${autonomyPlan.desire} · ${autonomyPlan.category}` }
+          : aquaLineFor(triggers, tracks, preferredText);
+        setTyping(false);
+        const planMessageId = nid();
+        add({ id: planMessageId, kind: "aqua", text: response.text, mood: response.mood ?? tracks.newMood, autonomyPlan });
+        if (autonomyPlan && !shouldBattle) {
+          const travelToken = ++autoTravelTokenRef.current;
+          scheduleTimeout(() => {
+            if (autoTravelTokenRef.current === travelToken) startAutonomy(autonomyPlan!);
+          }, 1100);
+        }
+        if (!shouldBattle && location.outside && !battle && battleCooldown === 0 && pendingBattleRef.current === 0 && /(monster|cabbage|crocodile|undead|skeleton|slime|boar)/i.test(text) && Math.random() < 0.45) {
+          pendingBattleRef.current = 1 + Math.floor(Math.random() * 2);
+        }
+        if (shouldNpc) {
+          scheduleTimeout(() => {
+            add({ id: nid(), kind: "npc", name: selectedNpc.name, text: selectedNpc.text, mood: selectedNpc.mood });
+            if (location.crowded) setNpcCooldown(3);
+            pendingNpcRef.current = 0;
+          }, 500);
+        }
+        if (shouldBattle) {
+          scheduleTimeout(() => {
+            const monster = pick(MONSTERS);
+            const max = monster.name.includes("Golem") || monster.name.includes("Crocodile") ? 4 : 3;
+            const monsterHp = monster.name.includes("Golem") ? 4 : monster.name.includes("Crocodile") ? 3 : 2;
+            setBattle({ monster, round: 1, max, monsterHp, aquaHp: 3, userHp: 3 });
+            add({ id: nid(), kind: "battle", monster: monster.name, desc: monster.desc, round: 1, max, aquaHp: "3/3", userHp: "3/3", commands: TACTICALS[0] });
+            add({ id: nid(), kind: "aqua", text: `AAAAAA!! A ${monster.name}! It's here! Aqua's Tactical Commands for you, mortal! Choose 1, 2, or 3! And protect me!`, mood: "Panicking" });
+            setFear(2); setMood("Panicking");
+            pendingBattleRef.current = 0;
+          }, 900);
+        }
+        // if aqua at zero, mooching flavor
+        if (aquaWallet <= 0 && Math.random() < 0.4) {
+          scheduleTimeout(() => add({ id: nid(), kind: "aqua", text: "You know... a TRULY generous person would buy a goddess a drink... Just saying... A goddess is very thirsty...", mood: "Mooching" }), 600);
+        }
+      })();
     }, 700);
   }
 
@@ -858,6 +898,7 @@ export default function App() {
     pendingBattleRef.current = 0;
     pendingNpcRef.current = 0;
     autoTravelTokenRef.current += 1;
+    replyEpochRef.current += 1;
     fulfilledWantsRef.current.clear();
     locationRef.current = "plaza";
     idCounter = 1;
@@ -1024,6 +1065,7 @@ export default function App() {
               <div className="text-xs text-sky-300/80 truncate">Dialogue only — no asterisks. Her words paint the world. <span className="text-slate-400">You are the Fellow Adventurer / Narrator.</span></div>
             </div>
             {(locationId === "guild" || locationId === "tavern") && <button onClick={() => setShowQuestBoard((visible) => !visible)} className="shrink-0 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/30 text-[10px] text-amber-100 flex items-center gap-1.5"><ScrollText className="w-3.5 h-3.5" /> {showQuestBoard ? "Hide Board" : "Quest Board"}</button>}
+            <button onClick={() => setTinyAiEnabled((enabled) => !enabled)} aria-pressed={tinyAiEnabled} title="Experimental local line ranking · downloads about 1.26 MiB on first use · only existing authored lines can be selected" className={`shrink-0 px-2.5 py-1.5 rounded-lg border text-[10px] flex items-center gap-1.5 ${tinyAiEnabled ? "bg-violet-500/20 border-violet-400/40 text-violet-100" : "bg-white/5 border-white/10 text-slate-300 hover:bg-white/10"}`}><WandSparkles className="w-3.5 h-3.5" /> TinyAI {tinyAiEnabled ? "On" : "Off"}</button>
             <button onClick={() => setShowMemory((visible) => !visible)} className="shrink-0 px-2.5 py-1.5 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-400/25 text-[10px] text-cyan-100 flex items-center gap-1.5"><Brain className="w-3.5 h-3.5" /> Memory · {conversationCache.length}</button>
             <div className="hidden sm:flex items-center gap-1.5 shrink-0">
               <span className="text-[10px] font-mono2 px-2 py-1 rounded-lg bg-black/30 border border-white/10">💧 {aquaWallet} Eris</span>

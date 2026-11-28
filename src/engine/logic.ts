@@ -358,6 +358,14 @@ export const LINES: Record<string, string[]> = Object.fromEntries(
   ]),
 );
 
+/** Existing trigger lines TinyAI may rank; this never creates or edits dialogue. */
+export function dialogueLineOptions(trigger: string, recentReplies: string[] = []): string[] {
+  const options = LINES[trigger] ?? LINES.generic;
+  const recent = recentReplies.map((text) => text.toLowerCase());
+  const fresh = options.filter((text) => !recent.some((reply) => reply.includes(text.toLowerCase())));
+  return fresh.length ? fresh : options;
+}
+
 /** Select from the original and user-authored dialogue, favoring tags that fit the current state. */
 export function selectDialogueLine(
   trigger: string,
@@ -365,6 +373,7 @@ export function selectDialogueLine(
   desires: DesireLevels,
   currentMood = "",
   recentReplies: string[] = [],
+  preferredText?: string,
 ): DialogueCandidate {
   const moodId = moodCategoryFor(currentMood, tracks);
   const moodLines = LINES_BY_MOOD[moodId];
@@ -383,6 +392,7 @@ export function selectDialogueLine(
   const recent = recentReplies.map((text) => text.toLowerCase());
   const freshCandidates = candidates.filter((candidate) => !recent.some((reply) => reply.includes(candidate.text.toLowerCase())));
   const selectableCandidates = freshCandidates.length ? freshCandidates : candidates;
+  const preferred = preferredText && selectableCandidates.find((candidate) => candidate.text === preferredText);
 
   const trackValues: Record<Track, number> = {
     IRRITATION: tracks.irr,
@@ -400,11 +410,18 @@ export function selectDialogueLine(
   });
   const total = weighted.reduce((sum, item) => sum + item.weight, 0);
   let roll = Math.random() * total;
+  let baseline = weighted[weighted.length - 1].candidate;
   for (const item of weighted) {
     roll -= item.weight;
-    if (roll < 0) return item.candidate;
+    if (roll < 0) {
+      baseline = item.candidate;
+      break;
+    }
   }
-  return weighted[weighted.length - 1].candidate;
+  // Preserve the game-selected line metadata (desire/track weights); TinyAI changes only text.
+  return preferred
+    ? { ...baseline, text: preferred.text, mood: preferred.mood ?? baseline.mood }
+    : baseline;
 }
 
 export const BOREDOM_DESIRES = [
