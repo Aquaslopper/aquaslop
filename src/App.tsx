@@ -4,7 +4,7 @@ import {
   Brain, RefreshCw, Send, ChevronDown, ChevronUp,
   ScrollText, MessageCircle, Eye, Flame
 } from "lucide-react";
-import { LOCATIONS, LOCATION_ROUTES, QUEST_BOARD_POSTINGS, SHOPS, ASCII_ARTS, NPC_LINES, MONSTERS, TACTICALS, PRE_SESSION } from "./engine/data";
+import { LOCATIONS, LOCATION_ROUTES, QUEST_BOARD_POSTINGS, SHOPS, ASCII_ARTS, NPC_LINES, MONSTERS, TACTICALS, PRE_SESSION, type QuestPosting } from "./engine/data";
 import { weightedAquaRoll, userRoll, pick, intoxicationLevel, applyIntoxication, analyze, selectDialogueLine, INITIAL_DESIRES, advanceDesires, dominantDesire, planAutonomy, parseDrinkOffer, parseErisGift, ARRIVAL_LINES, type AutonomyPlan, type WantItem } from "./engine/logic";
 
 type Msg =
@@ -21,10 +21,30 @@ type Msg =
   | { id: number; kind: "location"; name: string; desc: string; icon: string }
   | { id: number; kind: "presession"; aquaWallet: number };
 
+type ConversationMemoryEntry = {
+  id: number;
+  kind: "exchange" | "event";
+  summary: string;
+  replies: string[];
+  location: string;
+  mood: string;
+  topics: string[];
+};
+
 let idCounter = 1;
 const nid = () => idCounter++;
 
 const DICE_FACE = ["", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
+
+function readSessionValue<T>(key: string, fallback: T): T {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const stored = window.sessionStorage.getItem(key);
+    return stored ? JSON.parse(stored) as T : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 export default function App() {
   const [messages, setMessages] = useState<Msg[]>([]);
@@ -37,7 +57,10 @@ export default function App() {
   const [inventory, setInventory] = useState<string[]>([]);
   const [exchanges, setExchanges] = useState(0);
   const [sinceDrink, setSinceDrink] = useState(0);
-  const [locationId, setLocationId] = useState("plaza");
+  const [locationId, setLocationId] = useState(() => {
+    const saved = readSessionValue<string>("aqua-location-id", "plaza");
+    return LOCATIONS.some((location) => location.id === saved) ? saved : "plaza";
+  });
   const [mood, setMood] = useState("Cheerful (Bored)");
   const [moodTurns, setMoodTurns] = useState(0);
   const [irritation, setIrritation] = useState(0);
@@ -45,6 +68,14 @@ export default function App() {
   const [fear, setFear] = useState(0);
   const [greed, setGreed] = useState(0);
   const [desires, setDesires] = useState(INITIAL_DESIRES);
+  const [activeQuest, setActiveQuest] = useState<QuestPosting | null>(() => {
+    const saved = readSessionValue<{ id?: string } | null>("aqua-active-quest", null);
+    return QUEST_BOARD_POSTINGS.find((quest) => quest.id === saved?.id) ?? null;
+  });
+  const [conversationCache, setConversationCache] = useState<ConversationMemoryEntry[]>(() => {
+    const saved = readSessionValue<unknown>("aqua-conversation-cache", []);
+    return Array.isArray(saved) ? (saved.slice(-6) as ConversationMemoryEntry[]) : [];
+  });
   const [dice, setDice] = useState<null | { bet: number; round: number; aScore: number; uScore: number; history: { a: number; u: number }[] }>(null);
   const [diceCooldown, setDiceCooldown] = useState(0);
   const [losingStreak, setLosingStreak] = useState(0);
@@ -55,6 +86,7 @@ export default function App() {
   const [showPresession, setShowPresession] = useState(true);
   const [showEngine, setShowEngine] = useState(true);
   const [showQuestBoard, setShowQuestBoard] = useState(false);
+  const [showMemory, setShowMemory] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const pendingBattleRef = useRef(0);
   const pendingNpcRef = useRef(0);
@@ -83,21 +115,54 @@ export default function App() {
   }, [locationId]);
 
   useEffect(() => {
-    // initial session
+    try {
+      window.sessionStorage.setItem("aqua-conversation-cache", JSON.stringify(conversationCache.slice(-6)));
+      window.sessionStorage.setItem("aqua-active-quest", JSON.stringify(activeQuest));
+      window.sessionStorage.setItem("aqua-location-id", JSON.stringify(locationId));
+    } catch {
+      // The simulation continues normally if browser storage is unavailable.
+    }
+  }, [conversationCache, activeQuest, locationId]);
+
+  useEffect(() => {
+    // Restore a small in-character callback from the local session cache on reload.
     const initialWallet = aquaWallet;
+    const lastMemory = conversationCache[conversationCache.length - 1];
+    const openingText = activeQuest
+      ? `You're back! I remember our quest: ${activeQuest.title}. We still need to go to ${activeQuest.destinationName} and finish it! A goddess doesn't forget important business!`
+      : lastMemory
+        ? `There you are! I remember we were talking about: ${lastMemory.summary}. We can pick up where we left off! A goddess has an excellent memory when she wants to!`
+        : "Look at this fountain! It's almost as beautiful as me — almost! The water sparkles, the plaza is full of mortals, and a goddess is bored! Oh? A new face? Hmph! I am Aqua, the great Goddess of Water, blessed deity of water! I'm thinking of going to the Tavern to gather information... or the Hot Springs to relax! Which one, mortal?";
     const init: Msg[] = [
       { id: nid(), kind: "presession", aquaWallet: initialWallet },
-      { id: nid(), kind: "location", name: "Central Plaza — Axel", desc: "Beautiful fountain where everyone gathers. The true social heart of Axel.", icon: "⛲" },
+      { id: nid(), kind: "location", name: location.name, desc: location.desc, icon: location.icon },
       {
-        id: nid(), kind: "aqua", mood: "Cheerful (Bored)",
-        text: "Look at this fountain! It's almost as beautiful as me — almost! The water sparkles, the plaza is full of mortals, and a goddess is bored! Oh? A new face? Hmph! I am Aqua, the great Goddess of Water, blessed deity of water! I'm thinking of going to the Tavern to gather information... or the Hot Springs to relax! Which one, mortal?",
+        id: nid(), kind: "aqua", mood: activeQuest ? "Focused" : "Cheerful (Bored)", text: openingText,
       },
     ];
     setMessages(init);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const add = (m: Msg) => setMessages((p) => [...p, m]);
+  const add = (m: Msg) => {
+    setMessages((current) => [...current, m]);
+    if (m.kind === "user") {
+      const topics = analyze(m.text).filter((topic) => topic !== "generic").slice(0, 3);
+      setConversationCache((current) => [...current, { id: m.id, kind: "exchange" as const, summary: m.text.slice(0, 400), replies: [], location: location.name, mood, topics }].slice(-6));
+    } else if (m.kind === "aqua") {
+      setConversationCache((current) => {
+        if (!current.length) return current;
+        const next = [...current];
+        const last = next[next.length - 1];
+        next[next.length - 1] = { ...last, replies: [...last.replies, m.text.slice(0, 500)].slice(-3), mood: m.mood ?? last.mood };
+        return next;
+      });
+    }
+  };
+
+  function rememberEvent(summary: string) {
+    setConversationCache((current) => [...current, { id: nid(), kind: "event" as const, summary, replies: [], location: location.name, mood, topics: ["quest"] }].slice(-6));
+  }
 
   function updateTracks(triggers: ReturnType<typeof analyze>) {
     let irr = irritation, eg = ego, fr = fear, gr = greed;
@@ -170,7 +235,8 @@ export default function App() {
     else if (triggers.includes("axis_praise")) primary = "axis_praise";
     else if (triggers.includes("greeting")) primary = "greeting";
 
-    const selectedLine = selectDialogueLine(primary, tracks, desires, tracks.newMood);
+    const recentReplies = conversationCache.flatMap((entry) => entry.replies).slice(-12);
+    const selectedLine = selectDialogueLine(primary, tracks, desires, tracks.newMood, recentReplies);
     if (selectedLine.desire && selectedLine.desire !== "NONE") {
       const desireKey = selectedLine.desire.toLowerCase() as keyof typeof INITIAL_DESIRES;
       setDesires((current) => ({ ...current, [desireKey]: Math.min(100, current[desireKey] + 3) }));
@@ -487,6 +553,55 @@ export default function App() {
     }, 500);
   }
 
+  function acceptQuest(questId: string) {
+    const quest = QUEST_BOARD_POSTINGS.find((posting) => posting.id === questId);
+    if (!quest) return;
+    if (activeQuest) {
+      add({ id: nid(), kind: "aqua", text: `One quest at a time! I'm already working on ${activeQuest.title}. Finish it or abandon it before taking another!`, mood: "Firm" });
+      return;
+    }
+    if (battle || dice) {
+      add({ id: nid(), kind: "aqua", text: "Finish the battle or dice duel first! Even a goddess has to fill out the quest form in peace!", mood: "Huffy" });
+      return;
+    }
+    if (locationRef.current !== "guild" && locationRef.current !== "tavern") {
+      add({ id: nid(), kind: "aqua", text: "The quest board is at the Guild or Tavern. We should actually go there before accepting a posting!", mood: "Practical" });
+      return;
+    }
+
+    setActiveQuest(quest);
+    setShowQuestBoard(false);
+    rememberEvent(`Quest accepted: ${quest.title}`);
+    add({ id: nid(), kind: "aqua", text: `${quest.title}? Easy! I'm officially taking it. Let's head to ${quest.destinationName} and do this properly!`, mood: "Adventurous" });
+    const showObjective = () => add({ id: nid(), kind: "activity", category: "going_somewhere", title: `Quest Objective — ${quest.title}`, details: [quest.objective, `Destination: ${quest.destinationName}. Complete the objective there to claim ${quest.reward} Eris.`] });
+    if (quest.destination === locationRef.current) showObjective();
+    else moveTo(quest.destination, showObjective);
+  }
+
+  function completeQuest() {
+    if (!activeQuest) return;
+    if (locationRef.current !== activeQuest.destination) {
+      add({ id: nid(), kind: "aqua", text: `We haven't reached ${activeQuest.destinationName} yet! A quest objective won't complete itself from here!`, mood: "Focused" });
+      return;
+    }
+    const quest = activeQuest;
+    const newUserWallet = userWallet + quest.reward;
+    setUserWallet(newUserWallet);
+    setActiveQuest(null);
+    rememberEvent(`Quest completed: ${quest.title} (+${quest.reward} Eris)`);
+    add({ id: nid(), kind: "aqua", text: `Quest complete! ${quest.title} is done! I was magnificent, naturally. Now collect your ${quest.reward} Eris before the Guild notices how easy that was!`, mood: "Victory Gloating" });
+    scheduleTimeout(() => add({ id: nid(), kind: "wallet", title: "📜 QUEST REWARD", lines: [`${quest.title}`, `Reward: +${quest.reward} Eris`, `You: ${userWallet} → ${newUserWallet} Eris`], aqua: aquaWallet, user: newUserWallet }), 350);
+  }
+
+  function abandonQuest() {
+    if (!activeQuest) return;
+    const quest = activeQuest;
+    autoTravelTokenRef.current += 1;
+    setActiveQuest(null);
+    rememberEvent(`Quest abandoned: ${quest.title}`);
+    add({ id: nid(), kind: "aqua", text: `Fine! We can drop ${quest.title}. A goddess has many other important things to do!`, mood: "Reluctant" });
+  }
+
   function performAutonomyAction(plan: AutonomyPlan) {
     if (plan.operation === "read_quest_board") {
       setShowQuestBoard(true);
@@ -767,6 +882,7 @@ export default function App() {
     setMoodTurns(0);
     setIrritation(0); setEgo(0); setFear(0); setGreed(0);
     setDesires(INITIAL_DESIRES);
+    setActiveQuest(null); setConversationCache([]); setShowMemory(false); setShowQuestBoard(false);
     setDice(null); setDiceCooldown(0); setLosingStreak(0);
     setBattle(null); setBattleCooldown(0); setNpcCooldown(0);
     setNextBoredomAt(5 + Math.floor(Math.random() * 4));
@@ -908,6 +1024,7 @@ export default function App() {
               <div className="text-xs text-sky-300/80 truncate">Dialogue only — no asterisks. Her words paint the world. <span className="text-slate-400">You are the Fellow Adventurer / Narrator.</span></div>
             </div>
             {(locationId === "guild" || locationId === "tavern") && <button onClick={() => setShowQuestBoard((visible) => !visible)} className="shrink-0 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/30 text-[10px] text-amber-100 flex items-center gap-1.5"><ScrollText className="w-3.5 h-3.5" /> {showQuestBoard ? "Hide Board" : "Quest Board"}</button>}
+            <button onClick={() => setShowMemory((visible) => !visible)} className="shrink-0 px-2.5 py-1.5 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-400/25 text-[10px] text-cyan-100 flex items-center gap-1.5"><Brain className="w-3.5 h-3.5" /> Memory · {conversationCache.length}</button>
             <div className="hidden sm:flex items-center gap-1.5 shrink-0">
               <span className="text-[10px] font-mono2 px-2 py-1 rounded-lg bg-black/30 border border-white/10">💧 {aquaWallet} Eris</span>
               <span className="text-[10px] font-mono2 px-2 py-1 rounded-lg bg-black/30 border border-white/10">⚔️ {userWallet} Eris</span>
@@ -922,8 +1039,24 @@ export default function App() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">{QUEST_BOARD_POSTINGS.map((quest) => <article key={quest.id} className="rounded-lg border border-amber-500/15 bg-black/25 p-2.5">
               <div className="flex items-start justify-between gap-2"><h3 className="text-xs font-semibold text-amber-100">{quest.title}</h3><span className="shrink-0 text-[9px] text-slate-400">{quest.difficulty}</span></div>
               <p className="text-[11px] leading-snug text-slate-300 mt-1">{quest.objective}</p>
-              <div className="flex items-center justify-between gap-2 mt-2"><span className="text-[10px] font-mono2 text-emerald-300">Reward: {quest.reward} Eris</span><button onClick={() => moveTo(quest.destination)} className="text-[10px] px-2 py-1 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/20 text-sky-100">Go to site →</button></div>
+              <div className="flex items-center justify-between gap-2 mt-2"><span className="text-[10px] font-mono2 text-emerald-300">Reward: {quest.reward} Eris</span><button onClick={() => acceptQuest(quest.id)} disabled={Boolean(activeQuest)} className="text-[10px] px-2 py-1 rounded-md bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-40 disabled:cursor-not-allowed border border-sky-400/20 text-sky-100">{activeQuest?.id === quest.id ? "Active" : "Accept & go →"}</button></div>
             </article>)}</div>
+          </section>}
+
+          {activeQuest && <section className="shrink-0 mx-3 mt-3 rounded-xl border border-emerald-500/30 bg-[#071c17]/95 p-3 shadow-lg shadow-emerald-950/20" aria-label="Ongoing quest">
+            <div className="flex items-start justify-between gap-3"><div><div className="text-[10px] uppercase tracking-widest text-emerald-300">Ongoing Quest</div><h2 className="text-sm font-semibold text-emerald-100 mt-0.5">{activeQuest.title}</h2><p className="text-xs text-slate-300 mt-1">{activeQuest.objective}</p><div className="text-[10px] text-emerald-200/70 mt-1">{locationId === activeQuest.destination ? `Objective site reached: ${activeQuest.destinationName}` : `Next: travel to ${activeQuest.destinationName}`} · Reward {activeQuest.reward} Eris</div></div><button onClick={abandonQuest} className="shrink-0 text-[10px] px-2 py-1 rounded-md border border-white/10 bg-white/5 hover:bg-rose-500/15 text-slate-300">Abandon</button></div>
+            <div className="flex gap-2 mt-2">{locationId === activeQuest.destination ? <button onClick={completeQuest} className="text-[11px] px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-emerald-100">Complete objective · claim {activeQuest.reward} Eris</button> : <button onClick={() => moveTo(activeQuest.destination)} className="text-[11px] px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/25 text-sky-100">Travel to objective →</button>}</div>
+          </section>}
+
+          {showMemory && <section className="shrink-0 mx-3 mt-3 max-h-56 overflow-y-auto rounded-xl border border-cyan-500/25 bg-[#071922]/95 p-3" aria-label="Conversation memory cache">
+            <div className="flex items-center justify-between gap-2 mb-2"><div><div className="flex items-center gap-2 text-cyan-200 font-semibold"><Brain className="w-4 h-4 text-cyan-400" /> RECENT MEMORY CACHE</div><div className="text-[10px] text-cyan-100/60 mt-0.5">Local only · last 6 exchanges/events · reset clears it</div></div><button onClick={() => setConversationCache([])} className="text-[10px] px-2 py-1 rounded-md border border-white/10 bg-white/5 hover:bg-white/10 text-slate-300">Clear cache</button></div>
+            {activeQuest && <div className="mb-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-2.5 py-2 text-[11px] text-emerald-100"><span className="font-semibold">Still active:</span> {activeQuest.title} — {locationId === activeQuest.destination ? "objective site reached" : `next stop ${activeQuest.destinationName}`}.</div>}
+            {conversationCache.length === 0 ? <div className="text-[11px] text-slate-400">Nothing cached yet. Talk to Aqua to start the session memory.</div> : <div className="space-y-2">{[...conversationCache].reverse().map((entry) => <article key={entry.id} className="rounded-lg border border-white/5 bg-black/20 px-2.5 py-2">
+              <div className="flex items-center justify-between gap-2 text-[9px] uppercase tracking-wider text-cyan-300/70"><span>{entry.kind === "event" ? "Session event" : "You said"}</span><span>{entry.location} · {entry.mood}</span></div>
+              <div className="text-[11px] text-slate-200 mt-1">{entry.summary}</div>
+              {entry.topics.length > 0 && <div className="text-[9px] text-slate-500 mt-0.5">Context: {entry.topics.join(", ")}</div>}
+              {entry.replies.map((reply, index) => <div key={index} className="text-[11px] text-sky-100/80 mt-1">Aqua: {reply}</div>)}
+            </article>)}</div>}
           </section>}
 
           {/* Messages */}

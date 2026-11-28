@@ -364,6 +364,7 @@ export function selectDialogueLine(
   tracks: DialogueState,
   desires: DesireLevels,
   currentMood = "",
+  recentReplies: string[] = [],
 ): DialogueCandidate {
   const moodId = moodCategoryFor(currentMood, tracks);
   const moodLines = LINES_BY_MOOD[moodId];
@@ -379,6 +380,9 @@ export function selectDialogueLine(
     ...(casualLine ? [{ text: casualLine.text, mood: casualLine.mood, desire: casualLine.desire, track: casualLine.track, moodBias: 2 }] : []),
   ];
   if (!candidates.length) return { text: pick(BASE_LINES.generic) };
+  const recent = recentReplies.map((text) => text.toLowerCase());
+  const freshCandidates = candidates.filter((candidate) => !recent.some((reply) => reply.includes(candidate.text.toLowerCase())));
+  const selectableCandidates = freshCandidates.length ? freshCandidates : candidates;
 
   const trackValues: Record<Track, number> = {
     IRRITATION: tracks.irr,
@@ -387,7 +391,7 @@ export function selectDialogueLine(
     GREED: tracks.gr,
   };
   const desireValues = desires as Record<string, number>;
-  const weighted = candidates.map((candidate) => {
+  const weighted = selectableCandidates.map((candidate) => {
     const trackWeight = candidate.track ? trackValues[candidate.track] * 0.15 : 0;
     const desireWeight = candidate.desire && candidate.desire !== "NONE"
       ? (desireValues[candidate.desire.toLowerCase()] ?? 0) * 0.004
