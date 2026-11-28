@@ -1,0 +1,55 @@
+{
+  "pdfs": [
+    {
+      "bytes": 2458,
+      "created_utc": "2026-09-21T22:33:03Z",
+      "digested_at": "2026-09-21T23:34:57Z",
+      "extracted_lines": 55,
+      "extracted_path": "extracted/ff6_characters.txt",
+      "extracted_tokens": 1536,
+      "filename": "ff6_characters.pdf",
+      "model_checkpoint": "../data/artifacts/model_lore.npz",
+      "model_sha256": "13a3611e11a429e07b981ab33def432d098b1f06e9daeeee4cbb732b67bf01da",
+      "raw_text_chars": 2722,
+      "rollback_note": "transformer weights restored from model_previous.npz; lore served by reasoning/knowledge layer",
+      "sha256": "237d5b1e12e6421f89653ca90f6eaa16c44f0ffc82dd0a88006070c02620a11b",
+      "source": "preloaded",
+      "status": "digested",
+      "training_steps": 600
+    },
+    {
+      "bytes": 2362,
+      "created_utc": "2026-09-21T22:33:03Z",
+      "digested_at": "2026-09-21T23:34:57Z",
+      "extracted_lines": 50,
+      "extracted_path": "extracted/ff6_dialogue.txt",
+      "extracted_tokens": 1495,
+      "filename": "ff6_dialogue.pdf",
+      "model_checkpoint": "../data/artifacts/model_lore.npz",
+      "model_sha256": "13a3611e11a429e07b981ab33def432d098b1f06e9daeeee4cbb732b67bf01da",
+      "raw_text_chars": 2623,
+      "rollback_note": "transformer weights restored from model_previous.npz; lore served by reasoning/knowledge layer",
+      "sha256": "d1cabce784aa456d349c0b3c17eb7dca43ed6820d54ec4a36e0bc719eafba086",
+      "source": "preloaded",
+      "status": "digested",
+      "training_steps": 600
+    },
+    {
+      "bytes": 2345,
+      "created_utc": "2026-09-21T22:33:03Z",
+      "digested_at": "2026-09-21T23:34:57Z",
+      "extracted_lines": 51,
+      "extracted_path": "extracted/ff6_world_and_espers.txt",
+      "extracted_tokens": 1425,
+      "filename": "ff6_world_and_espers.pdf",
+      "model_checkpoint": "../data/artifacts/model_lore.npz",
+      "model_sha256": "13a3611e11a429e07b981ab33def432d098b1f06e9daeeee4cbb732b67bf01da",
+      "raw_text_chars": 2576,
+      "rollback_note": "transformer weights restored from model_previous.npz; lore served by reasoning/knowledge layer",
+      "sha256": "eb383327335abf10e0393ba183c49823aa4381d425d5af646b15e4c25b6ccf2f",
+      "source": "preloaded",
+      "status": "digested",
+      "training_steps": 600
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TinyAI — Esper Terminal</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="screen" aria-label="TinyAI chat interface">
+    <section class="title-strip" aria-label="Application title">
+      <div class="title-mark">✦</div>
+      <div>
+        <h1>TinyAI Esper Terminal</h1>
+        <p>Offline local language model · SNES-style dialogue</p>
+        <p id="personalityBadge" class="personality-badge">🌸 chatting with terra</p>
+      </div>
+      <button id="loreToggle" class="lore-toggle" type="button" aria-expanded="false" aria-controls="lorePanel">📜 Lore Archives</button>
+      <div id="loadStatus" class="load-status" role="status" aria-live="polite">Loading model…</div>
+    </section>
+
+    <section id="lorePanel" class="ff6-box lore-panel hidden" aria-label="Lore archives">
+      <div class="lore-inner">
+        <div class="lore-head">
+          <div>
+            <h2>Lore Archives & Recent Reading</h2>
+            <p>Preloaded lore can be trained. Shared user texts become Terra's recent reading only.</p>
+          </div>
+          <button id="loreClose" class="mini-button" type="button">Close</button>
+        </div>
+        <form id="pdfUploadForm" class="upload-form">
+          <label class="upload-label" for="pdfInput">📖 Share a Text with Terra</label>
+          <input id="pdfInput" type="file" accept="application/pdf,.pdf">
+          <button id="uploadButton" class="mini-button" type="submit">Share</button>
+        </form>
+        <div id="pdfCacheStatus" class="pdf-status" role="status">Loading recent reading…</div>
+        <div id="pdfCacheList" class="pdf-list" aria-live="polite"></div>
+        <button id="clearPdfCacheButton" class="mini-button" type="button">Clear Recent Reading</button>
+        <div class="train-row">
+          <button id="trainLoreButton" class="mini-button train-button" type="button">⚗️ Train on Preloaded Lore Only</button>
+          <div id="trainProgress" class="train-progress">Fine-tune status: idle</div>
+        </div>
+        <div id="pdfStatus" class="pdf-status" role="status">Loading preloaded lore manifest…</div>
+        <div id="pdfList" class="pdf-list" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section class="ff6-box chat-panel" aria-label="Chat history">
+      <div id="chatHistory" class="chat-history" tabindex="0" aria-live="polite">
+        <div class="system-line">
+          <span class="speaker system">System</span>
+          <span class="bubble-text">Booting local TinyAI weights from model.bin…</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="ff6-box input-panel" aria-label="Chat input">
+      <form id="chatForm" class="chat-form" autocomplete="off">
+        <label class="sr-only" for="promptInput">Message</label>
+        <textarea id="promptInput" rows="2" maxlength="240" placeholder="Speak to terra…" disabled></textarea>
+        <button id="sendButton" type="submit" disabled>Send</button>
+      </form>
+      <div class="hint-row">
+        <span>Greedy local inference · no network calls</span>
+        <span id="tokenHint">Ready soon</span>
+      </div>
+    </section>
+  </main>
+
+  <script src="tokenizer.js"></script>
+  <script src="inference.js"></script>
+  <script src="reasoning.js"></script>
+  <script src="autonomy.js"></script>
+  <script src="chat.js"></script>
+</body>
+</html>

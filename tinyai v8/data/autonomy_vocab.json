@@ -1,0 +1,7 @@
+{
+  "locations": ["garden", "river", "window", "room", "path", "tree", "sky", "market", "field", "hill", "door", "corner"],
+  "objects": ["book", "flower", "cup", "cloak", "map", "stone", "letter", "leaf", "candle", "ribbon"],
+  "sensory": ["wind", "birds", "footsteps", "light", "shadow", "rain", "silence", "warmth", "chill"],
+  "abstracts": ["quiet", "peace", "warmth", "home", "sleep", "kindness", "rest"],
+  "companions": ["locke", "friend", "someone", "them"]
+}

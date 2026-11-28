@@ -1,0 +1,3 @@
+# TinyAI uses pure Python stdlib plus NumPy only.
+# No other dependencies are required.
+numpy>=1.20

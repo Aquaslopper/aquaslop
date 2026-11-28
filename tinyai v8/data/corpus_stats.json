@@ -1,0 +1,15 @@
+{
+  "bytes": 164216,
+  "dialogue_records": 1400,
+  "generation_attempts": 3408,
+  "lines": 5818,
+  "max_words": 7,
+  "mean_words": 4.69,
+  "model_lines": 1609,
+  "records": 4000,
+  "rejected_too_long": 0,
+  "seed": 1337,
+  "statement_records": 2600,
+  "unique_words": 273,
+  "user_lines": 1609
+}

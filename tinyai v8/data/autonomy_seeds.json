@@ -1,0 +1,38 @@
+{
+  "going_somewhere": [
+    "i walk toward",
+    "i step into",
+    "i find myself near",
+    "i wander to"
+  ],
+  "doing_something": [
+    "i reach for",
+    "i hold",
+    "i touch",
+    "i pick up"
+  ],
+  "wanting_something": [
+    "i want",
+    "i wish for",
+    "i long for",
+    "i think of"
+  ],
+  "sensing_something": [
+    "i hear",
+    "i see",
+    "i feel",
+    "i smell"
+  ],
+  "withdrawing": [
+    "i step away from",
+    "i turn from",
+    "i look away from",
+    "i move away from"
+  ],
+  "seeking_companions": [
+    "i look for",
+    "i wait for",
+    "i listen for",
+    "i call for"
+  ]
+}

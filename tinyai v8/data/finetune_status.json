@@ -1,0 +1,9 @@
+{
+  "message": "model_lore.npz restored from model_previous.npz; refresh browser to load clean weights",
+  "model_bin_sha256": "ce70fca38fb400e62d8249ad7ffbb097326a5dec1aa250cb394a0cbdfd29e0e6",
+  "model_checkpoint": "/home/user/tinyai/data/artifacts/model_lore.npz",
+  "model_sha256": "13a3611e11a429e07b981ab33def432d098b1f06e9daeeee4cbb732b67bf01da",
+  "rollback_source": "/home/user/tinyai/data/artifacts/model_previous.npz",
+  "status": "rolled_back",
+  "updated_utc": "2026-09-22T01:35:42Z"
+}
