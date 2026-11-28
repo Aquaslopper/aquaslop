@@ -14,6 +14,7 @@ export default defineConfig({
   // Use the project subpath for GitHub Pages builds and the root locally.
   base: process.env.GITHUB_ACTIONS ? "/aquaslop/" : "/",
   plugins: [react(), tailwindcss(), viteSingleFile()],
+  server: { allowedHosts: [".e2b.app"] },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),

@@ -5,13 +5,15 @@ import {
   ScrollText, MessageCircle, Eye, Flame
 } from "lucide-react";
 import { LOCATIONS, LOCATION_ROUTES, SHOPS, ASCII_ARTS, NPC_LINES, MONSTERS, TACTICALS, PRE_SESSION } from "./engine/data";
-import { weightedAquaRoll, userRoll, pick, intoxicationLevel, applyIntoxication, analyze, selectDialogueLine, INITIAL_DESIRES, advanceDesires, dominantDesire, desirePrompt, parseDrinkOffer, parseErisGift, ARRIVAL_LINES } from "./engine/logic";
+import { weightedAquaRoll, userRoll, pick, intoxicationLevel, applyIntoxication, analyze, selectDialogueLine, INITIAL_DESIRES, advanceDesires, dominantDesire, planAutonomy, parseDrinkOffer, parseErisGift, ARRIVAL_LINES, type AutonomyPlan, type WantItem } from "./engine/logic";
 
 type Msg =
   | { id: number; kind: "user"; text: string }
-  | { id: number; kind: "aqua"; text: string; mood?: string; suggestedLocation?: string }
+  | { id: number; kind: "aqua"; text: string; mood?: string; suggestedLocation?: string; autonomyPlan?: AutonomyPlan }
   | { id: number; kind: "wallet"; title: string; lines: string[]; aqua: number; user: number }
   | { id: number; kind: "shop"; shopId: string }
+  | { id: number; kind: "activity"; category: AutonomyPlan["category"]; title: string; details: string[] }
+  | { id: number; kind: "want"; want: WantItem; fulfilled?: boolean }
   | { id: number; kind: "dice"; bet: number; round: number; aquaRoll: number; userRoll: number; winner: "aqua" | "user" | "tie"; aquaScore: number; userScore: number; final?: boolean; history: { a: number; u: number }[] }
   | { id: number; kind: "npc"; name: string; text: string; mood: string }
   | { id: number; kind: "battle"; monster: string; desc: string; round: number; max: number; aquaHp: string; userHp: string; commands: string[]; resolved?: boolean; outcome?: "victory" | "fled" | "defeat"; loot?: string; eris?: number }
@@ -57,6 +59,7 @@ export default function App() {
   const pendingNpcRef = useRef(0);
   const locationRef = useRef(locationId);
   const autoTravelTokenRef = useRef(0);
+  const fulfilledWantsRef = useRef(new Set<number>());
   const timersRef = useRef<number[]>([]);
   const scheduleTimeout = (callback: () => void, delay: number) => {
     let timer = 0;
@@ -329,7 +332,7 @@ export default function App() {
     return [];
   }
 
-  function walkRoute(route: string[], step: number, travelToken: number) {
+  function walkRoute(route: string[], step: number, travelToken: number, onComplete?: () => void) {
     if (travelToken !== autoTravelTokenRef.current) return;
     const nextId = route[step];
     const next = LOCATIONS.find((loc) => loc.id === nextId);
@@ -349,11 +352,14 @@ export default function App() {
       const arrival = ARRIVAL_LINES[next.id] || next.aquaLine;
       // Once a step has physically arrived, narrate the place before starting another leg.
       add({ id: nid(), kind: "aqua", text: arrival, mood: "Arrived" });
-      if (step + 1 < route.length) scheduleTimeout(() => walkRoute(route, step + 1, travelToken), 900);
+      if (step + 1 < route.length) scheduleTimeout(() => walkRoute(route, step + 1, travelToken, onComplete), 900);
+      else if (onComplete) scheduleTimeout(() => {
+        if (travelToken === autoTravelTokenRef.current) onComplete();
+      }, 350);
     }, 650);
   }
 
-  function moveTo(locId: string) {
+  function moveTo(locId: string, onComplete?: () => void) {
     if (locId === locationRef.current) return;
     if (battle) {
       add({ id: nid(), kind: "aqua", text: "We're in the middle of a fight! Pick a tactic or flee first! I am not leaving until you choose!", mood: "Panicking" });
@@ -375,7 +381,15 @@ export default function App() {
     const travelToken = autoTravelTokenRef.current;
     pendingNpcRef.current = 0;
     pendingBattleRef.current = 0;
-    walkRoute(route, 0, travelToken);
+    walkRoute(route, 0, travelToken, onComplete);
+  }
+
+  function startAutonomy(plan: AutonomyPlan) {
+    if (plan.destination && plan.destination !== locationRef.current) {
+      moveTo(plan.destination, () => performAutonomyAction(plan));
+    } else {
+      performAutonomyAction(plan);
+    }
   }
 
   function buyItem(shopId: string, itemName: string, price: number) {
@@ -412,6 +426,107 @@ export default function App() {
     };
     add({ id: nid(), kind: "aqua", text: reactions[itemName] || `Ooh! ${itemName}! A goddess loves it! You have excellent taste! Now buy me more!`, mood: offer ? "Overjoyed" : "Smug" });
     scheduleTimeout(() => add({ id: nid(), kind: "wallet", title: "💰 PURCHASE", lines: [`${itemName}  -${price}`, `(for Aqua)`, `You: ${oldUserWallet} → ${newUserWallet} Eris`], aqua: aquaWallet, user: newUserWallet }), 350);
+  }
+
+  function fulfillWant(want: WantItem, payer: "aqua" | "user", messageId?: number) {
+    if (messageId !== undefined && fulfilledWantsRef.current.has(messageId)) return;
+    const currentLocation = LOCATIONS.find((loc) => loc.id === locationRef.current);
+    const available = currentLocation?.shop ? SHOPS[currentLocation.shop]?.items.find((item) => item.name === want.name && item.price === want.price) : undefined;
+    if (!available) {
+      add({ id: nid(), kind: "aqua", text: `They don't sell ${want.name} here! I'll have to find the right shop before I can get it.`, mood: "Frustrated" });
+      return;
+    }
+    const balance = payer === "aqua" ? aquaWallet : userWallet;
+    if (balance < want.price) {
+      add({ id: nid(), kind: "aqua", text: payer === "aqua" ? `I don't have ${want.price} Eris for ${want.name}... A goddess is temporarily experiencing a liquidity crisis.` : `You don't have enough Eris for ${want.name}! It's ${want.price} Eris. Hmph!`, mood: "Disappointed" });
+      return;
+    }
+
+    if (messageId !== undefined) fulfilledWantsRef.current.add(messageId);
+    const newBalance = balance - want.price;
+    if (payer === "aqua") setAquaWallet(newBalance);
+    else setUserWallet(newBalance);
+
+    if (want.kind === "drink") {
+      setDrinks((count) => count + (want.drinks ?? 1));
+      setHasDrink(true);
+      setSinceDrink(0);
+      setDesires((current) => ({ ...current, alcohol: Math.max(0, current.alcohol - 45) }));
+    } else if (want.kind === "food") {
+      setDesires((current) => ({ ...current, hunger: Math.max(0, current.hunger - 45) }));
+    } else {
+      setInventory((items) => [...items, want.name]);
+      setDesires((current) => ({ ...current, material: Math.max(0, current.material - 40) }));
+    }
+
+    setMessages((current) => current.map((message) => message.kind === "want" && message.id === messageId ? { ...message, fulfilled: true } : message));
+    const reaction = want.kind === "drink"
+      ? `Premium wine! Now this is a divine decision! Ahhh, finally, a goddess is being treated properly!`
+      : want.kind === "food"
+        ? `A tavern meal! I knew someone would recognize that a goddess needs proper nourishment!`
+        : `A smooth river stone! Look at it! It's perfect! I have excellent taste, obviously!`;
+    add({ id: nid(), kind: "aqua", text: reaction, mood: want.kind === "drink" ? "Overjoyed" : "Pleased" });
+    scheduleTimeout(() => add({ id: nid(), kind: "wallet", title: `💰 ${payer === "aqua" ? "AQUA BOUGHT IT" : "WANT FULFILLED"}`, lines: [`${want.name}  -${want.price} Eris`, `${payer === "aqua" ? "Aqua" : "You"}: ${balance} → ${newBalance} Eris`], aqua: payer === "aqua" ? newBalance : aquaWallet, user: payer === "user" ? newBalance : userWallet }), 350);
+  }
+
+  function performPainting() {
+    if (irritation >= 3 || drinks >= 31) {
+      add({ id: nid(), kind: "aqua", text: "I-I can't paint right now! I'm too upset! Or too... hic... A goddess needs the right mood! Come back later!", mood: "Tantrum" });
+      return;
+    }
+    const art = pick(ASCII_ARTS);
+    add({ id: nid(), kind: "aqua", text: `Watch! A goddess will paint ${art.title}! Behold true talent!`, mood: "Creative" });
+    scheduleTimeout(() => {
+      add({ id: nid(), kind: "painting", title: art.title, art: art.art });
+      scheduleTimeout(() => add({ id: nid(), kind: "aqua", text: "Isn't it beautiful?! A masterpiece! God-tier art! Praise me! Praise my artistic genius! I refuse to sell this — it's priceless!", mood: "Full Goddess Mode" }), 500);
+    }, 500);
+  }
+
+  function performAutonomyAction(plan: AutonomyPlan) {
+    if (plan.operation === "read_quest_board") {
+      add({ id: nid(), kind: "aqua", text: "There! The quest board! I'm reading it myself, thank you very much. Let's see... easy jobs, good rewards, and absolutely no toads!", mood: "Curious" });
+      add({ id: nid(), kind: "activity", category: plan.category, title: "Quest Board — Axel Adventurers' Guild", details: ["Cabbage Field Harvest — clear a patch of troublesome vegetables · 300 Eris", "Riverhead Lake Survey — investigate the crocodile scales · 500 Eris", "Town Errand — deliver a sealed letter across Axel · 150 Eris"] });
+      setDesires((current) => ({ ...current, reading: Math.max(0, current.reading - 35), quest: Math.max(0, current.quest - 20) }));
+      return;
+    }
+    if (plan.operation === "rest") {
+      add({ id: nid(), kind: "aqua", text: "The mansion is quiet... No one needs anything from me for a little while. I'm going to rest. And no, that isn't laziness!", mood: "At ease" });
+      add({ id: nid(), kind: "activity", category: plan.category, title: "Mansion — Quiet Rest", details: ["Aqua takes a break from crowds and errands.", "Rest and alcohol desires ease while she is at home."] });
+      setDesires((current) => ({ ...current, rest: Math.max(0, current.rest - 55), alcohol: Math.max(0, current.alcohol - 25) }));
+      setMood("Rested");
+      return;
+    }
+    if (plan.operation === "paint") {
+      performPainting();
+      return;
+    }
+    if (plan.operation === "socialize") {
+      add({ id: nid(), kind: "aqua", text: "There are people here! Good. A goddess shouldn't have to entertain herself. Someone, come admire me!", mood: "Sociable" });
+      if (npcCooldown === 0) {
+        const npc = pick(NPC_LINES);
+        scheduleTimeout(() => {
+          add({ id: nid(), kind: "npc", name: npc.name, text: npc.text, mood: npc.mood });
+          setNpcCooldown(3);
+        }, 400);
+      } else {
+        add({ id: nid(), kind: "activity", category: plan.category, title: "A Little Social Time", details: ["Aqua takes in the busy plaza and waits for the crowd to notice her."] });
+      }
+      setDesires((current) => ({ ...current, social: Math.max(0, current.social - 30) }));
+      return;
+    }
+    if (plan.operation === "quiet_time") {
+      add({ id: nid(), kind: "aqua", text: "All right... no errands for a minute. Just tell me something true about yourself. I promise I'll listen. Mostly.", mood: "Softened" });
+      add({ id: nid(), kind: "activity", category: plan.category, title: "A Quiet Moment", details: ["Aqua pauses the errands and gives the conversation her attention."] });
+      setDesires((current) => ({ ...current, romance: Math.max(0, current.romance - 25) }));
+      return;
+    }
+    if (plan.want) {
+      if (aquaWallet >= plan.want.price) fulfillWant(plan.want, "aqua");
+      else {
+        add({ id: nid(), kind: "aqua", text: `I want a ${plan.want.name}... but my purse is short! This is when a helpful adventurer would step in, you know!`, mood: "Mooching" });
+        add({ id: nid(), kind: "want", want: plan.want });
+      }
+    }
   }
 
   function processUser(raw: string) {
@@ -530,18 +645,8 @@ export default function App() {
     }
     // paint
     if (triggers.includes("paint")) {
-      if (irritation >= 3 || drinks >= 31) {
-        setTyping(false);
-        add({ id: nid(), kind: "aqua", text: "I-I can't paint right now! I'm too upset! Or too... hic... A goddess needs the right mood! Come back later!", mood: "Tantrum" });
-        return;
-      }
-      const art = pick(ASCII_ARTS);
       setTyping(false);
-      add({ id: nid(), kind: "aqua", text: `Watch! A goddess will paint ${art.title}! Behold true talent!`, mood: "Creative" });
-      scheduleTimeout(() => {
-        add({ id: nid(), kind: "painting", title: art.title, art: art.art });
-        scheduleTimeout(() => add({ id: nid(), kind: "aqua", text: "Isn't it beautiful?! A masterpiece! God-tier art! Praise me! Praise my artistic genius! I refuse to sell this — it's priceless!", mood: "Full Goddess Mode" }), 500);
-      }, 500);
+      performPainting();
       return;
     }
     // Only an explicit drink offer creates a purchase; keep the catalogue prices consistent.
@@ -563,15 +668,12 @@ export default function App() {
         return;
       }
     }
-    // Every 5–8 exchanges, let the strongest current desire color Aqua's next move.
-    let boredomMsg: string | null = null;
-    let suggestedLocation: string | undefined;
+    // On a 5–8 exchange rhythm, bind the strongest desire to one explicit autonomy action.
+    let autonomyPlan: AutonomyPlan | undefined;
     if (newExchanges >= nextBoredomAt) {
-      if (!cancelsAutoTravel) {
+      if (!cancelsAutoTravel && !battle && !dice) {
         const dominant = dominantDesire(tracks.desires, locationId, hasDrink);
-        const prompt = desirePrompt(dominant, locationId);
-        boredomMsg = prompt.text;
-        suggestedLocation = prompt.location === locationId ? undefined : prompt.location;
+        autonomyPlan = planAutonomy(dominant, locationId);
       }
       setNextBoredomAt(newExchanges + 5 + Math.floor(Math.random() * 4));
     }
@@ -589,16 +691,15 @@ export default function App() {
     const selectedNpc = namedNpc || pick(NPC_LINES);
     scheduleTimeout(() => {
       setTyping(false);
-      const response = boredomMsg
-        ? { text: applyIntoxication(boredomMsg, drinks), mood: `Desire: ${dominantDesire(tracks.desires, locationId, hasDrink)}` }
+      const response = autonomyPlan
+        ? { text: applyIntoxication(autonomyPlan.text, drinks), mood: `Desire: ${autonomyPlan.desire} · ${autonomyPlan.category}` }
         : aquaLineFor(triggers, tracks);
-      add({ id: nid(), kind: "aqua", text: response.text, mood: response.mood ?? tracks.newMood, suggestedLocation });
-      if (suggestedLocation && !shouldBattle) {
-        const origin = locationRef.current;
-        const destination = suggestedLocation;
+      const planMessageId = nid();
+      add({ id: planMessageId, kind: "aqua", text: response.text, mood: response.mood ?? tracks.newMood, autonomyPlan });
+      if (autonomyPlan && !shouldBattle) {
         const travelToken = ++autoTravelTokenRef.current;
         scheduleTimeout(() => {
-          if (autoTravelTokenRef.current === travelToken && locationRef.current === origin) moveTo(destination);
+          if (autoTravelTokenRef.current === travelToken) startAutonomy(autonomyPlan!);
         }, 1100);
       }
       if (!shouldBattle && location.outside && !battle && battleCooldown === 0 && pendingBattleRef.current === 0 && /(monster|cabbage|crocodile|undead|skeleton|slime|boar)/i.test(response.text) && Math.random() < 0.45) {
@@ -636,6 +737,7 @@ export default function App() {
     pendingBattleRef.current = 0;
     pendingNpcRef.current = 0;
     autoTravelTokenRef.current += 1;
+    fulfilledWantsRef.current.clear();
     locationRef.current = "plaza";
     idCounter = 1;
 
@@ -853,8 +955,10 @@ export default function App() {
                   <img src={`${import.meta.env.BASE_URL}images/aqua.jpg`} alt="" className="w-8 h-8 rounded-full object-cover object-top border border-sky-400/50 shrink-0 mt-1" />
                   <div className="max-w-[85%] sm:max-w-[75%]">
                     <div className="flex items-center gap-2 mb-1"><span className="text-[10px] font-mono2 tracking-widest text-sky-300">AQUA — GODDESS OF WATER</span>{m.mood && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/25 text-sky-200">{m.mood}</span>}</div>
+                    {m.autonomyPlan && <div className="text-[10px] uppercase tracking-widest text-cyan-300/80 mb-1">{m.autonomyPlan.category.replace(/_/g, " ")} · desire: {m.autonomyPlan.desire}</div>}
                     <div className="rounded-2xl rounded-tl-md bg-gradient-to-br from-sky-500/20 to-cyan-500/10 border border-sky-400/25 px-4 py-3 text-sm leading-relaxed text-sky-50 shadow-lg shadow-sky-900/20">{m.text}</div>
-                    {m.suggestedLocation && <button onClick={() => moveTo(m.suggestedLocation!)} className="mt-2 px-3 py-1.5 rounded-full text-xs bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-sky-100">Join Aqua at {LOCATIONS.find((loc) => loc.id === m.suggestedLocation)?.name ?? "her destination"} →</button>}
+                    {m.autonomyPlan?.destination && <button onClick={() => { autoTravelTokenRef.current += 1; add({ id: nid(), kind: "aqua", text: "All right, I'll stay here for now. But I'm keeping that idea in mind!", mood: "Reluctant" }); }} className="mt-2 px-3 py-1.5 rounded-full text-xs bg-white/5 hover:bg-rose-500/15 border border-white/10 text-slate-300">Cancel this plan</button>}
+                    {m.suggestedLocation && <button onClick={() => moveTo(m.suggestedLocation!)} className="mt-2 ml-2 px-3 py-1.5 rounded-full text-xs bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-sky-100">Join Aqua at {LOCATIONS.find((loc) => loc.id === m.suggestedLocation)?.name ?? "her destination"} →</button>}
                   </div>
                 </div>
               );
@@ -866,6 +970,21 @@ export default function App() {
                   {m.lines.map((l, i) => <div key={i} className="text-slate-200">{l}</div>)}
                   <div className="text-slate-400 my-1">---------------------</div>
                   <div className="text-amber-300">=====================</div>
+                </div></div>
+              );
+              if (m.kind === "activity") return (
+                <div key={m.id} className="flex justify-center"><div className="w-full max-w-md rounded-xl border border-cyan-500/25 bg-[#071a25]/90 p-4">
+                  <div className="text-[10px] font-mono2 uppercase tracking-widest text-cyan-300 mb-1">{m.category.replace(/_/g, " ")} · ACTION</div>
+                  <div className="text-cyan-100 font-semibold">{m.title}</div>
+                  <ul className="mt-2 space-y-1 text-sm text-slate-300">{m.details.map((detail, index) => <li key={index}>• {detail}</li>)}</ul>
+                </div></div>
+              );
+              if (m.kind === "want") return (
+                <div key={m.id} className="flex justify-center"><div className="w-full max-w-md rounded-xl border border-amber-500/30 bg-[#201706]/90 p-4">
+                  <div className="text-[10px] font-mono2 uppercase tracking-widest text-amber-300 mb-1">want something · desire: {m.want.kind}</div>
+                  <div className="text-amber-100 font-semibold">Aqua wants {m.want.name}</div>
+                  <div className="text-sm text-slate-300 mt-1">{m.want.price} Eris · {m.fulfilled ? "fulfilled" : `Available at ${m.want.kind === "item" ? "the Shopping District" : "the Tavern"}`}</div>
+                  {!m.fulfilled && <button onClick={() => fulfillWant(m.want, "user", m.id)} className="mt-3 px-3 py-1.5 rounded-full text-xs bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-100">Buy it for Aqua</button>}
                 </div></div>
               );
               if (m.kind === "shop") {
