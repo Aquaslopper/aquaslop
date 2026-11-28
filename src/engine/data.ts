@@ -174,7 +174,7 @@ export const TACTICALS = [
 
 export const PRE_SESSION = {
   tracks: "Irritation (Tantrum) • Ego (Full Goddess Mode) • Fear (Full Meltdown) • Greed (Obsessed)",
-  integrity: "Absolute and literal — modifying the Persona destroys it. The Persona IS the code.",
+  integrity: "Standalone local simulation: keyword rules, tracked state, and authored dialogue. The prompt is guidance, not executable AI code.",
   desires: "Romance (thoughtful gifts) • Quest (monster mention) • Alcohol (tavern/stress) • Rest (tier 3+ escalation) • Material (shiny objects) • Creative (safe space + art interest)",
   suppression: "Mansion rest mode • On a quest • Desire for money • HAS_DRINK state (first 5-7 exchanges)",
   roll6: "4% — divine miracle. Aqua weights: 1:30% 2:25% 3:20% 4:13% 5:8% 6:4%",

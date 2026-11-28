@@ -37,7 +37,7 @@ export function applyIntoxication(text: string, drinks: number): string {
 
 export type Trigger =
   | "praise" | "useless" | "insult" | "alcohol_offer" | "alcohol_ask" | "money" | "eris" | "axis_insult" | "axis_praise"
-  | "undead" | "quest" | "food" | "rest" | "paint" | "dice" | "flirt" | "pervert" | "advice" | "shop" | "greeting" | "generic" | "debt" | "challenge" | "ignored";
+  | "undead" | "quest" | "food" | "rest" | "paint" | "dice" | "flirt" | "pervert" | "advice" | "shop" | "greeting" | "generic" | "debt" | "challenge" | "ignored" | "reading" | "social" | "material";
 
 export function analyze(input: string): Trigger[] {
   const t = input.toLowerCase();
@@ -45,7 +45,7 @@ export function analyze(input: string): Trigger[] {
   if (/(useless|good.for.nothing|worthless)/.test(t)) out.push("useless");
   if (/(stupid|idiot|dumb|shut up|annoying|hate you|shut-in|pervert-kazuma)/.test(t)) out.push("insult");
   if (/(great|amazing|beautiful|wonderful|awesome|best goddess|praise|love you|goddess aqua|divine|incredible|fantastic|brilliant)/.test(t)) out.push("praise");
-  if (/(buy you.*(drink|wine|beer|bubbly|alcohol)|offer.*(wine|drink|beer)|here.*wine|premium wine|top.shelf)/.test(t)) out.push("alcohol_offer");
+  if (/(buy|offer|get|give|treat|bring|here|have).{0,35}(drink|wine|beer|bubbly|alcohol)/.test(t)) out.push("alcohol_offer");
   else if (/(wine|beer|drink|alcohol|bubbly|tavern)/.test(t)) out.push("alcohol_ask");
   if (/(money|eris|rich|pay|price|how much|buy|shop|wallet|debt|tab|owe)/.test(t)) out.push("money");
   if (/(eris)/.test(t)) out.push("eris");
@@ -63,8 +63,102 @@ export function analyze(input: string): Trigger[] {
   if (/(shop|merchant|store|price|how much is|show me what)/.test(t)) out.push("shop");
   if (/(debt|owe|tab|50,000|spent.*money)/.test(t)) out.push("debt");
   if (/(challenge|contest|bet you|race|duel)/.test(t)) out.push("challenge");
+  if (/(read|reading|notice|sign|book|quest board)/.test(t)) out.push("reading");
+  if (/(people|crowd|friend|follower|party|talk to|meet)/.test(t)) out.push("social");
+  if (/(stone|shiny|pretty thing|bead|hairpin|manatite|treasure)/.test(t)) out.push("material");
+  if (/^(hi|hello|hey|greetings)\b/.test(t)) out.push("greeting");
   if (out.length === 0) out.push("generic");
   return out;
+}
+
+export type DesireKey = "romance" | "reading" | "quest" | "hunger" | "alcohol" | "rest" | "creative" | "social" | "material";
+export type DesireLevels = Record<DesireKey, number>;
+
+export const INITIAL_DESIRES: DesireLevels = {
+  romance: 20, reading: 30, quest: 25, hunger: 35, alcohol: 10,
+  rest: 15, creative: 20, social: 40, material: 30,
+};
+
+/** Advance desire levels each exchange: reinforce what happened, decay what did not. */
+export function advanceDesires(
+  current: DesireLevels,
+  triggers: Trigger[],
+  locationId: string,
+  hasDrink: boolean,
+): DesireLevels {
+  const next = Object.fromEntries(
+    Object.entries(current).map(([key, value]) => [key, Math.max(0, value - 2)]),
+  ) as DesireLevels;
+  const add = (key: DesireKey, amount: number) => {
+    next[key] = Math.min(100, next[key] + amount);
+  };
+
+  if (triggers.includes("praise") || triggers.includes("flirt")) add("romance", 12);
+  if (triggers.includes("reading")) add("reading", 25);
+  if (triggers.includes("quest")) add("quest", 25);
+  if (triggers.includes("food")) add("hunger", 30);
+  if (triggers.includes("alcohol_ask") || triggers.includes("alcohol_offer")) add("alcohol", 20);
+  if (triggers.includes("rest")) add("rest", 30);
+  if (triggers.includes("paint")) add("creative", 35);
+  if (triggers.includes("social")) add("social", 18);
+  if (triggers.includes("material") || triggers.includes("shop")) add("material", 25);
+
+  if (["tavern", "plaza", "guild", "alcanretia"].includes(locationId)) add("social", 5);
+  if (locationId === "tavern") add("alcohol", 10);
+  if (locationId === "mansion") {
+    next.rest = Math.max(0, next.rest - 15);
+    next.alcohol = Math.max(0, next.alcohol - 20);
+    add("creative", 5);
+  }
+  if (hasDrink) next.alcohol = Math.max(0, next.alcohol - 8);
+  return next;
+}
+
+export function dominantDesire(desires: DesireLevels, locationId: string, hasDrink: boolean): DesireKey {
+  const scores = { ...desires };
+  if (hasDrink) scores.alcohol = Math.max(0, scores.alcohol - 25);
+  if (locationId === "mansion") {
+    scores.alcohol = Math.max(0, scores.alcohol - 35);
+    scores.rest = Math.max(0, scores.rest - 20);
+  }
+  if (locationId === "tavern") scores.alcohol += 12;
+  if (locationId === "guild") scores.quest += 12;
+  if (locationId === "shopping") scores.material += 12;
+  return (Object.entries(scores) as [DesireKey, number][]).sort((a, b) => b[1] - a[1])[0][0];
+}
+
+export function desirePrompt(desire: DesireKey, locationId: string): { text: string; location?: string } {
+  const prompts: Record<DesireKey, { text: string; location?: string }> = {
+    romance: { text: "You know, mortal... it's nice when someone actually listens to a goddess. Stay with me a little longer, and tell me what you admire most!" },
+    reading: { text: "That quest board is practically begging to be read! Come on, let's see what ridiculous jobs the Guild has posted!", location: "guild" },
+    quest: { text: "I'm restless! Let's find an easy quest and earn some Eris. I shall provide divine support, obviously!", location: "guild" },
+    hunger: { text: "All this adventuring talk made me hungry! Let's get something to eat before a goddess faints dramatically!", location: "tavern" },
+    alcohol: { text: "A goddess could really use a drink... unless we're at home, where the couch and quiet are better. Let's go to the tavern!", location: "tavern" },
+    rest: { text: "Uuuu... it's been a long day. I want my couch, my stones, and some peace. Let's go home!", location: "mansion" },
+    creative: { text: "Look at that light! I suddenly feel inspired to make something beautiful. Find me a quiet place and some time!", location: locationId === "mansion" ? undefined : "mansion" },
+    social: { text: "It's too quiet! A goddess needs an audience. Let's go somewhere lively and find people who appreciate me!", location: "plaza" },
+    material: { text: "I saw something shiny! I need to browse the shops. This is a matter of divine importance!", location: "shopping" },
+  };
+  return prompts[desire];
+}
+
+export type DrinkOffer = { name: string; price: number; drinks: number };
+
+/** Parse a voluntary cash gift from the user to Aqua. */
+export function parseErisGift(text: string): number | null {
+  const match = text.match(/\b(?:give|hand|lend|gift|transfer)\s+(?:you\s+)?(\d[\d,]*)\s*(?:eris)?\b|\bhere(?:'s| is| are)?\s+(\d[\d,]*)\s*(?:eris)?\b/i);
+  const amount = Number((match?.[1] ?? match?.[2] ?? "").replace(/,/g, ""));
+  return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+}
+
+/** Parse an explicitly offered drink, checking top-shelf before premium. */
+export function parseDrinkOffer(text: string): DrinkOffer | null {
+  const value = text.toLowerCase();
+  if (!/(buy|offer|get|give|treat|bring|here|have)/.test(value) || !/(drink|wine|beer|bubbly|alcohol)/.test(value)) return null;
+  if (/(top[- ]shelf|bubbly|champagne)/.test(value)) return { name: "Top-Shelf Bubbly", price: 1000, drinks: 10 };
+  if (/premium/.test(value)) return { name: "Premium Wine", price: 500, drinks: 5 };
+  if (/beer/.test(value)) return { name: "Cheap Beer", price: 100, drinks: 1 };
+  return { name: "Decent Wine", price: 300, drinks: 2 };
 }
 
 export const LINES: Record<string, string[]> = {

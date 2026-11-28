@@ -5,16 +5,16 @@ import {
   ScrollText, MessageCircle, Eye, Flame
 } from "lucide-react";
 import { LOCATIONS, SHOPS, ASCII_ARTS, NPC_LINES, MONSTERS, TACTICALS, PRE_SESSION } from "./engine/data";
-import { weightedAquaRoll, userRoll, pick, intoxicationLevel, applyIntoxication, analyze, LINES, BOREDOM_DESIRES, ARRIVAL_LINES } from "./engine/logic";
+import { weightedAquaRoll, userRoll, pick, intoxicationLevel, applyIntoxication, analyze, LINES, INITIAL_DESIRES, advanceDesires, dominantDesire, desirePrompt, parseDrinkOffer, parseErisGift, ARRIVAL_LINES } from "./engine/logic";
 
 type Msg =
   | { id: number; kind: "user"; text: string }
-  | { id: number; kind: "aqua"; text: string; mood?: string }
+  | { id: number; kind: "aqua"; text: string; mood?: string; suggestedLocation?: string }
   | { id: number; kind: "wallet"; title: string; lines: string[]; aqua: number; user: number }
   | { id: number; kind: "shop"; shopId: string }
   | { id: number; kind: "dice"; bet: number; round: number; aquaRoll: number; userRoll: number; winner: "aqua" | "user" | "tie"; aquaScore: number; userScore: number; final?: boolean; history: { a: number; u: number }[] }
   | { id: number; kind: "npc"; name: string; text: string; mood: string }
-  | { id: number; kind: "battle"; monster: string; desc: string; round: number; max: number; aquaHp: string; userHp: string; commands: string[]; resolved?: boolean; loot?: string; eris?: number }
+  | { id: number; kind: "battle"; monster: string; desc: string; round: number; max: number; aquaHp: string; userHp: string; commands: string[]; resolved?: boolean; outcome?: "victory" | "fled" | "defeat"; loot?: string; eris?: number }
   | { id: number; kind: "painting"; title: string; art: string }
   | { id: number; kind: "location"; name: string; desc: string; icon: string }
   | { id: number; kind: "presession"; aquaWallet: number };
@@ -28,34 +28,43 @@ export default function App() {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
-  const [aquaWallet, setAquaWallet] = useState(() => {
-    const r = Math.floor(Math.random() * 7) + 2; // 200-800
-    return r * 100;
-  });
+  const [aquaWallet, setAquaWallet] = useState(() => (Math.floor(Math.random() * 7) + 2) * 100);
   const [userWallet, setUserWallet] = useState(1000);
   const [drinks, setDrinks] = useState(5);
   const [hasDrink, setHasDrink] = useState(true);
+  const [inventory, setInventory] = useState<string[]>([]);
   const [exchanges, setExchanges] = useState(0);
   const [sinceDrink, setSinceDrink] = useState(0);
   const [locationId, setLocationId] = useState("plaza");
   const [mood, setMood] = useState("Cheerful (Bored)");
+  const [moodTurns, setMoodTurns] = useState(0);
   const [irritation, setIrritation] = useState(0);
   const [ego, setEgo] = useState(0);
   const [fear, setFear] = useState(0);
   const [greed, setGreed] = useState(0);
-  const [desires, setDesires] = useState({ romance: 20, reading: 30, quest: 25, hunger: 35, alcohol: 10, rest: 15, creative: 20, social: 40, material: 30 });
+  const [desires, setDesires] = useState(INITIAL_DESIRES);
   const [dice, setDice] = useState<null | { bet: number; round: number; aScore: number; uScore: number; history: { a: number; u: number }[] }>(null);
   const [diceCooldown, setDiceCooldown] = useState(0);
   const [losingStreak, setLosingStreak] = useState(0);
-  const [battle, setBattle] = useState<null | { monster: typeof MONSTERS[0]; round: number; max: number }>(null);
+  const [battle, setBattle] = useState<null | { monster: typeof MONSTERS[0]; round: number; max: number; monsterHp: number; aquaHp: number; userHp: number }>(null);
   const [battleCooldown, setBattleCooldown] = useState(0);
   const [npcCooldown, setNpcCooldown] = useState(0);
-  const [boredomCycle, setBoredomCycle] = useState(0);
+  const [nextBoredomAt, setNextBoredomAt] = useState(() => 5 + Math.floor(Math.random() * 4));
   const [showPresession, setShowPresession] = useState(true);
   const [showEngine, setShowEngine] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
   const pendingBattleRef = useRef(0);
   const pendingNpcRef = useRef(0);
+  const timersRef = useRef<number[]>([]);
+  const scheduleTimeout = (callback: () => void, delay: number) => {
+    let timer = 0;
+    timer = window.setTimeout(() => {
+      timersRef.current = timersRef.current.filter((active) => active !== timer);
+      callback();
+    }, delay);
+    timersRef.current.push(timer);
+    return timer;
+  };
   const location = LOCATIONS.find((l) => l.id === locationId) || LOCATIONS[0];
   const intoxication = intoxicationLevel(drinks);
 
@@ -80,34 +89,48 @@ export default function App() {
 
   const add = (m: Msg) => setMessages((p) => [...p, m]);
 
-  function updateTracks(triggers: string[]) {
+  function updateTracks(triggers: ReturnType<typeof analyze>) {
     let irr = irritation, eg = ego, fr = fear, gr = greed;
     let newMood = mood;
-    if (triggers.includes("useless")) { irr = Math.min(4, irr + 2); newMood = "Crying / Indignant"; fr = Math.max(fr, 0); }
-    if (triggers.includes("insult")) { irr = Math.min(4, irr + 1); newMood = "Huffy"; }
-    if (triggers.includes("praise") || triggers.includes("flirt")) { eg = Math.min(3, eg + 1); irr = Math.max(0, irr - 1); newMood = eg >= 3 ? "Full Goddess Mode" : eg === 2 ? "Boastful" : "Smug"; }
-    if (triggers.includes("undead")) { fr = Math.min(3, fr + 1); newMood = fr >= 3 ? "Full Meltdown" : fr === 2 ? "Panicking" : "Nervous"; }
-    if (triggers.includes("money") || triggers.includes("shop")) { gr = Math.min(3, gr + 1); }
+    const negative = triggers.some((t) => ["useless", "insult", "undead", "axis_insult"].includes(t));
+    const positive = triggers.some((t) => ["praise", "flirt", "alcohol_offer", "axis_praise"].includes(t));
+
+    if (triggers.includes("useless")) { irr = Math.min(4, irr + 2); newMood = "Crying / Indignant"; }
+    else if (triggers.includes("insult")) { irr = Math.min(4, irr + 1); newMood = "Huffy"; }
+    if (triggers.includes("praise") || triggers.includes("flirt")) {
+      eg = Math.min(3, eg + 1); irr = Math.max(0, irr - 1);
+      newMood = eg >= 3 ? "Full Goddess Mode" : eg === 2 ? "Boastful" : "Smug";
+    }
+    if (triggers.includes("undead")) {
+      fr = Math.min(3, fr + 1);
+      newMood = fr >= 3 ? "Full Meltdown" : fr === 2 ? "Panicking" : "Nervous";
+      if (fear < 3 && fr === 3) {
+        setDrinks((count) => Math.max(0, count - 20));
+        setHasDrink(false);
+        setSinceDrink(0);
+      }
+    }
+    if (triggers.includes("money") || triggers.includes("shop")) gr = Math.min(3, gr + 1);
     if (triggers.includes("alcohol_offer")) { newMood = "Overjoyed"; irr = 0; eg = Math.min(3, eg + 1); }
     if (triggers.includes("axis_insult")) { newMood = "Genuinely Hurt"; irr = Math.min(4, irr + 1); }
-    if (triggers.includes("eris")) { newMood = "Jealous / Petty"; }
-    if (triggers.includes("rest")) { newMood = "Tired / Longing for Home"; }
+    if (triggers.includes("eris")) newMood = "Jealous / Petty";
+    if (triggers.includes("rest")) newMood = "Tired / Longing for Home";
+
+    // Each track cools off only when its own triggers stop; moods linger briefly between turns.
+    if (!triggers.some((t) => ["useless", "insult", "axis_insult"].includes(t))) irr = Math.max(0, irr - 1);
+    if (!triggers.includes("undead")) fr = Math.max(0, fr - 1);
+    if (!triggers.some((t) => ["praise", "flirt"].includes(t))) eg = Math.max(0, eg - 1);
+    if (!triggers.some((t) => ["money", "shop"].includes(t))) gr = Math.max(0, gr - 1);
+
+    const moodReinforced = negative || positive || triggers.includes("eris") || triggers.includes("rest");
+    if (moodReinforced) setMoodTurns(negative ? 3 : 2);
+    else if (moodTurns > 1) setMoodTurns(moodTurns - 1);
+    else { newMood = "Cheerful (Bored)"; setMoodTurns(0); }
+
+    const nextDesires = advanceDesires(desires, triggers, locationId, hasDrink);
     setIrritation(irr); setEgo(eg); setFear(fr); setGreed(gr); setMood(newMood);
-    // desires
-    setDesires((d) => {
-      const nd = { ...d };
-      if (triggers.includes("quest")) nd.quest = Math.min(100, nd.quest + 25);
-      if (triggers.includes("food")) nd.hunger = Math.min(100, nd.hunger + 30);
-      if (triggers.includes("paint")) nd.creative = Math.min(100, nd.creative + 40);
-      if (triggers.includes("shop") || triggers.includes("money")) nd.material = Math.min(100, nd.material + 25);
-      if (triggers.includes("rest")) nd.rest = Math.min(100, nd.rest + 35);
-      if (triggers.includes("praise") || triggers.includes("flirt")) nd.romance = Math.min(100, nd.romance + 15);
-      if (triggers.includes("alcohol_ask")) nd.alcohol = Math.min(100, nd.alcohol + 20);
-      if (locationId === "tavern") nd.alcohol = Math.min(100, nd.alcohol + 15);
-      if (locationId === "mansion") { nd.rest = Math.max(0, nd.rest - 20); nd.alcohol = Math.max(0, nd.alcohol - 30); }
-      return nd;
-    });
-    return { irr, eg, fr, gr, newMood };
+    setDesires(nextDesires);
+    return { irr, eg, fr, gr, newMood, desires: nextDesires };
   }
 
   function aquaLineFor(triggers: string[], tracks: { irr: number; eg: number; fr: number }): string {
@@ -186,10 +209,10 @@ export default function App() {
       else { newA = oldA - currentDice.bet; newU = oldU + currentDice.bet; setLosingStreak((s) => s + 1); }
       setAquaWallet(newA); setUserWallet(newU);
       setDiceCooldown(4);
-      setTimeout(() => {
+      scheduleTimeout(() => {
         add({ id: nid(), kind: "aqua", text: reaction, mood: aquaWon ? "Boastful" : "Tantrum" });
         add({ id: nid(), kind: "wallet", title: aquaWon ? "🪙 WALLET UPDATE — AQUA WINS!" : "🪙 WALLET UPDATE — AQUA LOSES", lines: [`Bet: ${currentDice.bet} Eris`, `Aqua: ${oldA} → ${newA} Eris`, `You: ${oldU} → ${newU} Eris`], aqua: newA, user: newU });
-        setTimeout(() => {
+        scheduleTimeout(() => {
           const post = aquaWon
             ? "A-HA-HA! I WON! I am the Goddess of Dice! Pay up, mortal! Pay up! I will spend this on top-shelf bubbly immediately! A goddess celebrates victory properly!"
             : losingStreak >= 2
@@ -199,46 +222,87 @@ export default function App() {
         }, 400);
       }, 350);
     } else {
-      setTimeout(() => add({ id: nid(), kind: "aqua", text: reaction, mood: winner === "aqua" ? "Smug" : "Indignant" }), 350);
+      scheduleTimeout(() => add({ id: nid(), kind: "aqua", text: reaction, mood: winner === "aqua" ? "Smug" : "Indignant" }), 350);
     }
   }
 
-  function startDice(bet = 300) {
+  function startDice(requestedBet = 300) {
+    if (dice) {
+      add({ id: nid(), kind: "aqua", text: "One game at a time! Finish this round first, mortal! Say 'roll' to continue.", mood: "Huffy" });
+      return;
+    }
     if (losingStreak >= 4) {
       add({ id: nid(), kind: "aqua", text: "Dice are a mortal game beneath a goddess anyway! I never liked them! I was just humoring you! Hmph!", mood: "Huffy" });
       return;
     }
-    if (diceCooldown > 0 && losingStreak > 0) {
-      // hesitant but accepts
+    const availableBet = Math.min(userWallet, aquaWallet);
+    if (availableBet <= 0) {
+      add({ id: nid(), kind: "aqua", text: "A dice duel? With empty wallets? Even a goddess can't gamble imaginary Eris! We need to earn some first!", mood: "Disappointed" });
+      return;
+    }
+    const bet = Math.min(Math.max(1, Math.floor(requestedBet)), availableBet);
+    if (bet < requestedBet) {
+      add({ id: nid(), kind: "aqua", text: `I suppose ${requestedBet} Eris is a little much... We'll wager ${bet} Eris instead! A goddess is generous!`, mood: "Scheming" });
     }
     const d = { bet, round: 1, aScore: 0, uScore: 0, history: [] as { a: number; u: number }[] };
     setDice(d);
     add({ id: nid(), kind: "aqua", text: `🎲 DICE DUEL! 🎲 Aqua vs You — Bet: ${bet} Eris — Best of 3 — ROLL! A goddess never backs down! Watch me crush you, mortal!`, mood: "Boastful" });
-    setTimeout(() => handleDiceRoll(d), 600);
+    scheduleTimeout(() => handleDiceRoll(d), 600);
   }
 
   function handleBattleChoice(choice: number) {
     if (!battle) return;
-    const newRound = battle.round + 1;
-    const isFinal = newRound >= battle.max;
-    if (isFinal) {
-      const loot = battle.monster.loot;
-      const eris = battle.monster.eris;
-      const oldU = userWallet;
-      setUserWallet(oldU + eris);
+
+    if (choice === 3) {
+      setBattle(null);
+      setBattleCooldown(2);
+      add({ id: nid(), kind: "battle", monster: battle.monster.name, desc: "You retreat to safety. The monster remains undefeated.", round: battle.round, max: battle.max, aquaHp: `${battle.aquaHp}/3`, userHp: `${battle.userHp}/3`, commands: [], resolved: true, outcome: "fled", loot: "", eris: 0 });
+      add({ id: nid(), kind: "aqua", text: "A tactical retreat! Exactly what I planned! We are safe, and nobody needs to mention how quickly we ran away...", mood: "Relieved" });
+      return;
+    }
+
+    const nextRound = battle.round + 1;
+    const purifiable = /skeleton|slime|undead|cabbage/i.test(battle.monster.name);
+    const damage = choice === 2 ? (purifiable ? 2 : 1) : (Math.random() < 0.35 ? 2 : 1);
+    const monsterHp = Math.max(0, battle.monsterHp - damage);
+    const incomingDamage = monsterHp > 0 && !(choice === 2 && purifiable) ? 1 : 0;
+    const userHp = Math.max(0, battle.userHp - incomingDamage);
+    const aquaHp = Math.max(0, battle.aquaHp - (incomingDamage && Math.random() < 0.2 ? 1 : 0));
+    const defeated = monsterHp === 0;
+    const partyDown = userHp === 0 || aquaHp === 0;
+    const ranOff = !defeated && !partyDown && battle.round >= battle.max;
+
+    if (defeated || partyDown || ranOff) {
+      const outcome = defeated ? "victory" : partyDown ? "defeat" : "fled";
+      const loot = defeated ? battle.monster.loot : "";
+      const eris = defeated ? battle.monster.eris : 0;
+      const oldUserWallet = userWallet;
+      const newUserWallet = oldUserWallet + eris;
+      if (eris > 0) setUserWallet(newUserWallet);
+      if (loot) setInventory((items) => [...items, loot]);
       setBattle(null);
       setBattleCooldown(3);
-      add({ id: nid(), kind: "battle", monster: battle.monster.name, desc: "Defeated! The monster collapses in a heap. Aqua's divine light fades.", round: newRound, max: battle.max, aquaHp: "Divinely Fine", userHp: "Brave & Bruised", commands: [], resolved: true, loot, eris });
-      setTimeout(() => {
-        add({ id: nid(), kind: "aqua", text: `We did it! I mean — I did it! A goddess purified it! Praise me! Praise me! We found ${loot} and ${eris} Eris! I deserve 70%!`, mood: "Victory Gloating" });
-        add({ id: nid(), kind: "wallet", title: "💰 QUEST REWARD", lines: [`${loot} found`, `Reward: +${eris} Eris (for You)`, `You: ${oldU} → ${oldU + eris} Eris`], aqua: aquaWallet, user: oldU + eris });
-      }, 400);
-    } else {
-      const cmds = TACTICALS[newRound % TACTICALS.length];
-      setBattle({ ...battle, round: newRound });
-      add({ id: nid(), kind: "battle", monster: battle.monster.name, desc: choice === 1 ? "You strike! The monster staggers! Aqua cheers loudly!" : choice === 2 ? "Aqua casts Purification! Divine light burns the monster!" : "You retreat! The monster loses track of you!", round: newRound, max: battle.max, aquaHp: newRound > 1 ? "Slightly Scuffed" : "Divinely Fine", userHp: newRound > 1 ? "Brave & Bruised" : "Ready", commands: cmds });
-      setTimeout(() => add({ id: nid(), kind: "aqua", text: "Keep going! Don't let it touch me! A goddess is charging her next spell! Praise me while I work!", mood: "Panicking" }), 350);
+      add({ id: nid(), kind: "battle", monster: battle.monster.name, desc: defeated ? "The monster collapses in a heap!" : partyDown ? "The party is overwhelmed and forced to retreat." : "The monster escapes before you can finish it.", round: nextRound, max: battle.max, aquaHp: `${aquaHp}/3`, userHp: `${userHp}/3`, commands: [], resolved: true, outcome, loot, eris });
+      if (defeated) {
+        scheduleTimeout(() => {
+          add({ id: nid(), kind: "aqua", text: `We did it! I mean — I did it! A goddess purified it! Praise me! We found ${loot} and ${eris} Eris!`, mood: "Victory Gloating" });
+          add({ id: nid(), kind: "wallet", title: "💰 QUEST REWARD", lines: [`${loot} found`, `Reward: +${eris} Eris (for You)`, `You: ${oldUserWallet} → ${newUserWallet} Eris`], aqua: aquaWallet, user: newUserWallet });
+        }, 350);
+      } else {
+        add({ id: nid(), kind: "aqua", text: partyDown ? "Uuuu... that was too much! We need to get back to town and recover..." : "It got away! We can try again later. And nobody saw me retreat, right?", mood: partyDown ? "Exhausted" : "Relieved" });
+      }
+      return;
     }
+
+    const nextBattle = { ...battle, round: nextRound, monsterHp, aquaHp, userHp };
+    setBattle(nextBattle);
+    const commands = TACTICALS[(nextRound - 1) % TACTICALS.length];
+    const actionText = choice === 1
+      ? `Your attack lands for ${damage} damage!`
+      : `Aqua's purification deals ${damage} damage${purifiable ? " — the monster is especially vulnerable!" : "!"}`;
+    const enemyText = incomingDamage ? " The monster counterattacks and wounds you." : " Aqua's magic keeps it at bay!";
+    add({ id: nid(), kind: "battle", monster: battle.monster.name, desc: `${actionText}${enemyText}`, round: nextRound, max: battle.max, aquaHp: `${aquaHp}/3`, userHp: `${userHp}/3`, commands });
+    scheduleTimeout(() => add({ id: nid(), kind: "aqua", text: purifiable ? "Keep it still! My purification is working! Don't let it reach me!" : "Keep going! Protect me while I charge another spell! Choose our next move!", mood: "Panicking" }), 350);
   }
 
   function moveTo(locId: string) {
@@ -246,46 +310,49 @@ export default function App() {
     const loc = LOCATIONS.find((l) => l.id === locId);
     if (!loc) return;
     setLocationId(locId);
-    pendingNpcRef.current = 0; // killswitch
+    pendingNpcRef.current = 0; // location arrival cancels any delayed NPC entrance
+    pendingBattleRef.current = 0; // and any encounter that was staged on the previous route
     add({ id: nid(), kind: "location", name: loc.name, desc: loc.desc, icon: loc.icon });
     const arrival = ARRIVAL_LINES[locId] || loc.aquaLine;
-    setTimeout(() => add({ id: nid(), kind: "aqua", text: arrival, mood: "Cheerful" }), 300);
+    scheduleTimeout(() => add({ id: nid(), kind: "aqua", text: arrival, mood: "Cheerful" }), 300);
     if (loc.outside) setBattleCooldown(0);
     else setBattle(null);
   }
 
-  function buyItem(_shopId: string, itemName: string, price: number) {
-    void _shopId;
-    // Aqua wants it, user pays? Or aqua pays if she has money. Default: user buys for Aqua if aqua broke, else aqua buys.
-    const aquaPays = aquaWallet >= price && Math.random() < 0.5;
-    if (aquaPays) {
-      const oldA = aquaWallet;
-      setAquaWallet(oldA - price);
-      add({ id: nid(), kind: "wallet", title: "💰 PURCHASE", lines: [`${itemName}  -${price}`, `(for Aqua)`, `Aqua: ${oldA} → ${oldA - price} Eris`], aqua: oldA - price, user: userWallet });
-      add({ id: nid(), kind: "aqua", text: `Mine! Mine! A goddess bought it with her own divine money! ...Mostly! It's beautiful! Praise my excellent taste!`, mood: "Smug" });
-    } else {
-      if (userWallet < price) {
-        add({ id: nid(), kind: "aqua", text: "You don't have enough?! A goddess is disappointed! Fellow broke people... but you should still buy it for me!", mood: "Disappointed" });
-        return;
-      }
-      const oldU = userWallet;
-      setUserWallet(oldU - price);
-      // if it's alcohol, drinks increase
-      let drinkAdd = 0;
-      if (itemName.toLowerCase().includes("beer")) drinkAdd = 1;
-      else if (itemName.toLowerCase().includes("wine") && !itemName.toLowerCase().includes("premium") && !itemName.toLowerCase().includes("top")) drinkAdd = 2;
-      else if (itemName.toLowerCase().includes("premium")) drinkAdd = 5;
-      else if (itemName.toLowerCase().includes("top-shelf") || itemName.toLowerCase().includes("bubbly")) drinkAdd = 10;
-      if (drinkAdd > 0) { setDrinks((d) => d + drinkAdd); setHasDrink(true); setSinceDrink(0); }
-      add({ id: nid(), kind: "wallet", title: "💰 PURCHASE", lines: [`${itemName}  -${price}`, `(for Aqua)`, `You: ${oldU} → ${oldU - price} Eris`], aqua: aquaWallet, user: oldU - price });
-      const reactions: Record<string, string> = {
-        "Cheap Beer": "I GUESS this will do... a goddess deserves better though. Hmph!",
-        "Decent Wine": "Hmph! At least you understand how to treat a goddess. Not bad! I accept!",
-        "Premium Wine": "You... you understand me! Finally! Someone who APPRECIATES divinity! You are my dear friend!",
-        "Top-Shelf Bubbly": "I-I take back every bad thing I ever thought about you... you beautiful mortal... A goddess offers you her blessing!",
-      };
-      add({ id: nid(), kind: "aqua", text: reactions[itemName] || `Ooh! ${itemName}! A goddess loves it! You have excellent taste! Now buy me more!`, mood: "Overjoyed" });
+  function buyItem(shopId: string, itemName: string, price: number) {
+    const listedItem = SHOPS[shopId]?.items.find((item) => item.name === itemName && item.price === price);
+    if (!listedItem || !location.shop || location.shop !== shopId) return;
+    if (userWallet < price) {
+      add({ id: nid(), kind: "aqua", text: `You only have ${userWallet} Eris, and ${itemName} costs ${price}! A goddess is disappointed...`, mood: "Disappointed" });
+      return;
     }
+
+    const oldUserWallet = userWallet;
+    const newUserWallet = oldUserWallet - price;
+    const offer = parseDrinkOffer(`I'll buy you ${itemName}`);
+    const isFood = /(meal|feast|snack|food)/i.test(itemName);
+    setUserWallet(newUserWallet);
+    if (!offer && !isFood) setInventory((items) => [...items, itemName]);
+    if (offer) {
+      setDrinks((count) => count + offer.drinks);
+      setHasDrink(true);
+      setSinceDrink(0);
+    }
+    if (/(meal|feast|snack|food)/i.test(itemName)) {
+      setDesires((current) => ({ ...current, hunger: Math.max(0, current.hunger - 35) }));
+    }
+    if (/(stone|bead|hairpin|manatite|ring)/i.test(itemName)) {
+      setDesires((current) => ({ ...current, material: Math.max(0, current.material - 35) }));
+    }
+
+    const reactions: Record<string, string> = {
+      "Cheap Beer": "I GUESS this will do... a goddess deserves better though. Hmph!",
+      "Decent Wine": "Hmph! At least you understand how to treat a goddess. Not bad! I accept!",
+      "Premium Wine": "You... you understand me! Finally! Someone who APPRECIATES divinity! You are my dear friend!",
+      "Top-Shelf Bubbly": "I-I take back every bad thing I ever thought about you... you beautiful mortal... A goddess offers you her blessing!",
+    };
+    add({ id: nid(), kind: "aqua", text: reactions[itemName] || `Ooh! ${itemName}! A goddess loves it! You have excellent taste! Now buy me more!`, mood: offer ? "Overjoyed" : "Smug" });
+    scheduleTimeout(() => add({ id: nid(), kind: "wallet", title: "💰 PURCHASE", lines: [`${itemName}  -${price}`, `(for Aqua)`, `You: ${oldUserWallet} → ${newUserWallet} Eris`], aqua: aquaWallet, user: newUserWallet }), 350);
   }
 
   function processUser(raw: string) {
@@ -299,18 +366,46 @@ export default function App() {
     if (diceCooldown > 0) setDiceCooldown((c) => c - 1);
     if (npcCooldown > 0) setNpcCooldown((c) => c - 1);
     if (battleCooldown > 0) setBattleCooldown((c) => c - 1);
-    if (pendingBattleRef.current > 0) pendingBattleRef.current -= 1;
-    if (pendingNpcRef.current > 0) pendingNpcRef.current -= 1;
+    let battleDue = false;
+    if (pendingBattleRef.current > 0) {
+      pendingBattleRef.current -= 1;
+      battleDue = pendingBattleRef.current === 0;
+    }
+    let npcDue = false;
+    if (pendingNpcRef.current > 0) {
+      pendingNpcRef.current -= 1;
+      npcDue = pendingNpcRef.current === 0;
+    }
     // drink transition
     const newSince = sinceDrink + 1;
     setSinceDrink(newSince);
     if (hasDrink && newSince >= 6 && locationId !== "mansion") {
       setHasDrink(false);
-      setTimeout(() => add({ id: nid(), kind: "aqua", text: "Uuuu... my glass is empty... A goddess is thirsty... dramatically thirsty... You should fix that, mortal...", mood: "Thirsty" }), 800);
+      scheduleTimeout(() => add({ id: nid(), kind: "aqua", text: "Uuuu... my glass is empty... A goddess is thirsty... dramatically thirsty... You should fix that, mortal...", mood: "Thirsty" }), 800);
     }
+    if (!hasDrink && newSince > 0 && newSince % 5 === 0) setDrinks((count) => Math.max(0, count - 10));
 
     const triggers = analyze(text);
     const tracks = updateTracks(triggers);
+
+    // Allow the player to declare their starting purse on the opening turn.
+    const startingMoney = newExchanges === 1 ? text.match(/\b(?:i have|i start with|my (?:wallet|balance) (?:is|has))\s+([\d,]+)\s*(?:eris)?\b/i) : null;
+    if (startingMoney) {
+      const amount = Number(startingMoney[1].replace(/,/g, ""));
+      if (Number.isSafeInteger(amount) && amount >= 0 && amount <= 1_000_000) {
+        setUserWallet(amount);
+        setTyping(false);
+        const reaction = amount < 500
+          ? "Oh... you're broke too? Hmph. I mean, I feel a little bad for you. A little."
+          : amount < 2000
+            ? "A normal adventurer's purse! There's potential here... perhaps you could buy a goddess a drink?"
+            : amount < 5000
+              ? "Wait, you have that much Eris?! I mean, of course I knew you were successful! We should celebrate!"
+              : "Five thousand Eris?! Dear friend, you and I should spend some quality time together! I mean—strategize!"
+        add({ id: nid(), kind: "aqua", text: reaction, mood: amount >= 2000 ? "Interested" : "Cheerful" });
+        return;
+      }
+    }
 
     // battle choice handling
     if (battle && /^[123]$/.test(text.trim())) {
@@ -332,11 +427,29 @@ export default function App() {
       moveTo(locMatch.id);
       return;
     }
+    // A direct cash gift is a real transfer, with a balance check and receipt.
+    const gift = parseErisGift(text);
+    if (gift !== null) {
+      setTyping(false);
+      if (gift > userWallet) {
+        add({ id: nid(), kind: "aqua", text: `You don't have ${gift} Eris! A goddess would never ask you to give money you don't actually have... probably.`, mood: "Disappointed" });
+        return;
+      }
+      const oldUserWallet = userWallet;
+      const newUserWallet = oldUserWallet - gift;
+      const newAquaWallet = aquaWallet + gift;
+      setUserWallet(newUserWallet);
+      setAquaWallet(newAquaWallet);
+      add({ id: nid(), kind: "aqua", text: `For me?! You're generous after all! I'll put this toward something important... like a drink!`, mood: "Overjoyed" });
+      scheduleTimeout(() => add({ id: nid(), kind: "wallet", title: "💰 ERIS GIFT", lines: [`Gift to Aqua: +${gift} Eris`, `Aqua: ${aquaWallet} → ${newAquaWallet} Eris`, `You: ${oldUserWallet} → ${newUserWallet} Eris`], aqua: newAquaWallet, user: newUserWallet }), 350);
+      return;
+    }
+
     // shop intent
     if (triggers.includes("shop") && location.shop) {
       setTyping(false);
       add({ id: nid(), kind: "shop", shopId: location.shop });
-      setTimeout(() => add({ id: nid(), kind: "aqua", text: aquaLineFor(triggers, tracks), mood: tracks.newMood }), 400);
+      scheduleTimeout(() => add({ id: nid(), kind: "aqua", text: aquaLineFor(triggers, tracks), mood: tracks.newMood }), 400);
       return;
     }
     if (triggers.includes("shop") && !location.shop) {
@@ -363,69 +476,73 @@ export default function App() {
       const art = pick(ASCII_ARTS);
       setTyping(false);
       add({ id: nid(), kind: "aqua", text: `Watch! A goddess will paint ${art.title}! Behold true talent!`, mood: "Creative" });
-      setTimeout(() => {
+      scheduleTimeout(() => {
         add({ id: nid(), kind: "painting", title: art.title, art: art.art });
-        setTimeout(() => add({ id: nid(), kind: "aqua", text: "Isn't it beautiful?! A masterpiece! God-tier art! Praise me! Praise my artistic genius! I refuse to sell this — it's priceless!", mood: "Full Goddess Mode" }), 500);
+        scheduleTimeout(() => add({ id: nid(), kind: "aqua", text: "Isn't it beautiful?! A masterpiece! God-tier art! Praise me! Praise my artistic genius! I refuse to sell this — it's priceless!", mood: "Full Goddess Mode" }), 500);
       }, 500);
       return;
     }
-    // alcohol offer transaction
+    // Only an explicit drink offer creates a purchase; keep the catalogue prices consistent.
     if (triggers.includes("alcohol_offer")) {
-      const isTop = /top|premium|bubbly/i.test(text);
-      const price = isTop ? 1000 : /premium/i.test(text) ? 500 : 300;
-      const drinkAdd = isTop ? 10 : /premium/i.test(text) ? 5 : 2;
-      if (userWallet >= price) {
-        const oldU = userWallet;
-        setUserWallet(oldU - price);
-        setDrinks((d) => d + drinkAdd);
-        setHasDrink(true); setSinceDrink(0);
+      const offer = parseDrinkOffer(text);
+      if (offer) {
         setTyping(false);
-        const line = aquaLineFor(triggers, tracks);
-        add({ id: nid(), kind: "aqua", text: line, mood: "Overjoyed" });
-        setTimeout(() => add({ id: nid(), kind: "wallet", title: "💰 PURCHASE — DRINK", lines: [`${isTop ? "Top-Shelf Bubbly" : "Decent Wine"}  -${price}`, `(for Aqua)`, `You: ${oldU} → ${oldU - price} Eris`], aqua: aquaWallet, user: oldU - price }), 400);
+        if (userWallet < offer.price) {
+          add({ id: nid(), kind: "aqua", text: `You only have ${userWallet} Eris?! ${offer.name} costs ${offer.price}! A goddess is disappointed... but perhaps you can earn more!`, mood: "Disappointed" });
+          return;
+        }
+        const oldU = userWallet;
+        setUserWallet(oldU - offer.price);
+        setDrinks((d) => d + offer.drinks);
+        setHasDrink(true); setSinceDrink(0);
+        add({ id: nid(), kind: "aqua", text: aquaLineFor(triggers, tracks), mood: "Overjoyed" });
+        scheduleTimeout(() => add({ id: nid(), kind: "wallet", title: "💰 PURCHASE — DRINK", lines: [`${offer.name}  -${offer.price}`, `(for Aqua)`, `You: ${oldU} → ${oldU - offer.price} Eris`], aqua: aquaWallet, user: oldU - offer.price }), 400);
         return;
       }
     }
-    // monster mention outside -> schedule battle (wait 1 exchange, then interrupt)
-    if (location.outside && triggers.includes("quest") && battleCooldown === 0 && !battle) {
-      pendingBattleRef.current = 1;
-    }
-    // boredom mechanic every 6 exchanges
+    // Every 5–8 exchanges, let the strongest current desire color Aqua's next move.
     let boredomMsg: string | null = null;
-    if (newExchanges % 6 === 0) {
-      const desire = BOREDOM_DESIRES[boredomCycle % BOREDOM_DESIRES.length];
-      setBoredomCycle((c) => c + 1);
-      boredomMsg = desire.text;
-      if (desire.type === "going_somewhere" && desire.location) {
-        // suggest but don't auto-move; user must agree - we just show line, map click moves
-      }
+    let suggestedLocation: string | undefined;
+    if (newExchanges >= nextBoredomAt) {
+      const dominant = dominantDesire(tracks.desires, locationId, hasDrink);
+      const prompt = desirePrompt(dominant, locationId);
+      boredomMsg = prompt.text;
+      suggestedLocation = prompt.location === locationId ? undefined : prompt.location;
+      setNextBoredomAt(newExchanges + 5 + Math.floor(Math.random() * 4));
     }
 
-    // NPC scheduling
-    if (location.crowded && npcCooldown === 0 && Math.random() < 0.35) {
-      pendingNpcRef.current = 1;
+    // In crowds, NPC chatter is delayed by one or two exchanges; direct address is immediate.
+    const lowerInput = text.toLowerCase();
+    const namedNpc = NPC_LINES.find((npc) => lowerInput.includes(npc.name.replace(/\s*\(.*\)/, "").toLowerCase()));
+    const directlyAddressesNpc = Boolean(namedNpc) || /\b(merchant|adventurer|tavern keeper|follower|npc)\b/.test(lowerInput);
+    if (!directlyAddressesNpc && !npcDue && pendingNpcRef.current === 0 && location.crowded && npcCooldown === 0 && Math.random() < 0.35) {
+      pendingNpcRef.current = 1 + Math.floor(Math.random() * 2);
     }
 
-    const shouldBattle = location.outside && triggers.includes("quest") && battleCooldown === 0 && !battle;
-    const shouldNpc = location.crowded && npcCooldown === 0 && pendingNpcRef.current === 1;
-    setTimeout(() => {
+    const shouldBattle = location.outside && battleDue && battleCooldown === 0 && !battle;
+    const shouldNpc = directlyAddressesNpc || (npcDue && location.crowded && npcCooldown === 0);
+    const selectedNpc = namedNpc || pick(NPC_LINES);
+    scheduleTimeout(() => {
       setTyping(false);
-      const line = boredomMsg && Math.random() < 0.7 ? boredomMsg : aquaLineFor(triggers, tracks);
-      add({ id: nid(), kind: "aqua", text: applyIntoxication(line, drinks), mood: tracks.newMood });
+      const line = boredomMsg || aquaLineFor(triggers, tracks);
+      add({ id: nid(), kind: "aqua", text: boredomMsg ? applyIntoxication(line, drinks) : line, mood: boredomMsg ? `Desire: ${dominantDesire(tracks.desires, locationId, hasDrink)}` : tracks.newMood, suggestedLocation });
+      if (!shouldBattle && location.outside && !battle && battleCooldown === 0 && pendingBattleRef.current === 0 && /(monster|cabbage|crocodile|undead|skeleton|slime|boar)/i.test(line) && Math.random() < 0.45) {
+        pendingBattleRef.current = 1 + Math.floor(Math.random() * 2);
+      }
       if (shouldNpc) {
-        const npc = pick(NPC_LINES);
-        setTimeout(() => {
-          add({ id: nid(), kind: "npc", name: npc.name, text: npc.text, mood: npc.mood });
-          setNpcCooldown(3);
+        scheduleTimeout(() => {
+          add({ id: nid(), kind: "npc", name: selectedNpc.name, text: selectedNpc.text, mood: selectedNpc.mood });
+          if (location.crowded) setNpcCooldown(3);
           pendingNpcRef.current = 0;
         }, 500);
       }
       if (shouldBattle) {
-        setTimeout(() => {
+        scheduleTimeout(() => {
           const monster = pick(MONSTERS);
-          const max = monster.name.includes("Golem") ? 4 : 2 + Math.floor(Math.random() * 2);
-          setBattle({ monster, round: 1, max });
-          add({ id: nid(), kind: "battle", monster: monster.name, desc: monster.desc, round: 1, max, aquaHp: "Divinely Fine", userHp: "Ready", commands: TACTICALS[0] });
+          const max = monster.name.includes("Golem") || monster.name.includes("Crocodile") ? 4 : 3;
+          const monsterHp = monster.name.includes("Golem") ? 4 : monster.name.includes("Crocodile") ? 3 : 2;
+          setBattle({ monster, round: 1, max, monsterHp, aquaHp: 3, userHp: 3 });
+          add({ id: nid(), kind: "battle", monster: monster.name, desc: monster.desc, round: 1, max, aquaHp: "3/3", userHp: "3/3", commands: TACTICALS[0] });
           add({ id: nid(), kind: "aqua", text: `AAAAAA!! A ${monster.name}! It's here! Aqua's Tactical Commands for you, mortal! Choose 1, 2, or 3! And protect me!`, mood: "Panicking" });
           setFear(2); setMood("Panicking");
           pendingBattleRef.current = 0;
@@ -433,9 +550,42 @@ export default function App() {
       }
       // if aqua at zero, mooching flavor
       if (aquaWallet <= 0 && Math.random() < 0.4) {
-        setTimeout(() => add({ id: nid(), kind: "aqua", text: "You know... a TRULY generous person would buy a goddess a drink... Just saying... A goddess is very thirsty...", mood: "Mooching" }), 600);
+        scheduleTimeout(() => add({ id: nid(), kind: "aqua", text: "You know... a TRULY generous person would buy a goddess a drink... Just saying... A goddess is very thirsty...", mood: "Mooching" }), 600);
       }
     }, 700);
+  }
+
+  function resetSession() {
+    timersRef.current.forEach((timer) => window.clearTimeout(timer));
+    timersRef.current = [];
+    pendingBattleRef.current = 0;
+    pendingNpcRef.current = 0;
+    idCounter = 1;
+
+    const startingAquaWallet = (Math.floor(Math.random() * 7) + 2) * 100;
+    setAquaWallet(startingAquaWallet);
+    setUserWallet(1000);
+    setMessages([
+      { id: nid(), kind: "presession", aquaWallet: startingAquaWallet },
+      { id: nid(), kind: "location", name: "Central Plaza — Axel", desc: "Beautiful fountain where everyone gathers. The true social heart of Axel.", icon: "⛲" },
+      { id: nid(), kind: "aqua", mood: "Cheerful (Bored)", text: "Look at this fountain! It's almost as beautiful as me — almost! The plaza is full of mortals, and a goddess is bored! I'm thinking of the Tavern or the Hot Springs! Which one, mortal?" },
+    ]);
+    setInput("");
+    setTyping(false);
+    setDrinks(5);
+    setHasDrink(true);
+    setInventory([]);
+    setExchanges(0);
+    setSinceDrink(0);
+    setLocationId("plaza");
+    setMood("Cheerful (Bored)");
+    setMoodTurns(0);
+    setIrritation(0); setEgo(0); setFear(0); setGreed(0);
+    setDesires(INITIAL_DESIRES);
+    setDice(null); setDiceCooldown(0); setLosingStreak(0);
+    setBattle(null); setBattleCooldown(0); setNpcCooldown(0);
+    setNextBoredomAt(5 + Math.floor(Math.random() * 4));
+    setShowPresession(true);
   }
 
   const quickActions = [
@@ -507,6 +657,16 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Inventory */}
+              <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-3">
+                <div className="flex items-center justify-between text-emerald-300 font-mono2 text-[11px] tracking-widest mb-2">
+                  <span>🎒 INVENTORY</span><span>{inventory.length} item{inventory.length === 1 ? "" : "s"}</span>
+                </div>
+                {inventory.length === 0
+                  ? <div className="text-[11px] text-slate-500">Nothing in the pack yet.</div>
+                  : <ul className="space-y-1 text-xs text-slate-200">{inventory.map((item, index) => <li key={`${item}-${index}`} className="flex justify-between gap-2"><span>{item}</span><span className="text-emerald-400">×1</span></li>)}</ul>}
+              </div>
+
               {/* Drink */}
               <div className="rounded-2xl border border-violet-500/20 bg-violet-500/5 p-3">
                 <div className="flex items-center justify-between mb-2"><span className="flex items-center gap-2 text-violet-300 font-mono2 text-[11px] tracking-widest"><Wine className="w-4 h-4" /> DRINK STATE</span><span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${hasDrink ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30" : "bg-rose-500/20 text-rose-300 border border-rose-500/30"}`}>{hasDrink ? "HAS_DRINK" : "NO_DRINK"}</span></div>
@@ -542,10 +702,10 @@ export default function App() {
                     <span className="w-8 text-right text-[10px] font-mono2">{v}</span>
                   </div>
                 ))}
-                <div className="text-[10px] text-slate-400 mt-2">Dominant desire drives behavior. Boredom cycles every 6 exchanges.</div>
+                <div className="text-[10px] text-slate-400 mt-2">Desires reinforce, fade, and compete; Aqua acts on the strongest every 5–8 exchanges.</div>
               </div>
 
-              <button onClick={() => { setMessages([]); setExchanges(0); setDrinks(5); setHasDrink(true); setIrritation(0); setEgo(0); setFear(0); setGreed(0); setDice(null); setBattle(null); setLosingStreak(0); setLocationId("plaza"); setTimeout(() => { add({ id: nid(), kind: "presession", aquaWallet }); add({ id: nid(), kind: "aqua", text: "New session! A goddess is bored again! Look at this fountain! It's almost as beautiful as me! I'm thinking of the Tavern or Hot Springs! Which one, mortal?" }); }, 100); }} className="w-full py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold flex items-center justify-center gap-2"><RefreshCw className="w-3.5 h-3.5" /> Reset Session</button>
+              <button onClick={resetSession} className="w-full py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold flex items-center justify-center gap-2"><RefreshCw className="w-3.5 h-3.5" /> Reset Session</button>
             </div>
           </aside>
         )}
@@ -617,6 +777,7 @@ export default function App() {
                   <div className="max-w-[85%] sm:max-w-[75%]">
                     <div className="flex items-center gap-2 mb-1"><span className="text-[10px] font-mono2 tracking-widest text-sky-300">AQUA — GODDESS OF WATER</span>{m.mood && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/25 text-sky-200">{m.mood}</span>}</div>
                     <div className="rounded-2xl rounded-tl-md bg-gradient-to-br from-sky-500/20 to-cyan-500/10 border border-sky-400/25 px-4 py-3 text-sm leading-relaxed text-sky-50 shadow-lg shadow-sky-900/20">{m.text}</div>
+                    {m.suggestedLocation && <button onClick={() => moveTo(m.suggestedLocation!)} className="mt-2 px-3 py-1.5 rounded-full text-xs bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-sky-100">Go to {LOCATIONS.find((loc) => loc.id === m.suggestedLocation)?.name ?? "suggested location"} →</button>}
                   </div>
                 </div>
               );
@@ -693,9 +854,11 @@ export default function App() {
                     </div>
                     <div className="text-center text-[11px] font-mono2 text-slate-400 mt-2">Round {m.round} / {m.max} — Choose 1, 2, or 3</div>
                   </> : <>
-                    <div className="text-center mt-3 font-mono2 text-xs text-emerald-300">❖ ── ⚔️ ── ❖</div>
-                    <div className="text-center font-mono2 text-sm mt-1">{m.eris} Eris found — {m.loot} found</div>
-                    <div className="text-center text-xs text-slate-400 mt-1">Battle resolved → encounter reset (2-3 exchange cooldown)</div>
+                    <div className={`text-center mt-3 font-mono2 text-xs ${m.outcome === "victory" ? "text-emerald-300" : "text-amber-300"}`}>
+                      {m.outcome === "victory" ? "❖ ── ⚔️ VICTORY ── ❖" : m.outcome === "defeat" ? "❖ ── RETREAT ── ❖" : "❖ ── ESCAPED ── ❖"}
+                    </div>
+                    {m.outcome === "victory" && <div className="text-center font-mono2 text-sm mt-1">{m.eris} Eris found — {m.loot} added to inventory</div>}
+                    <div className="text-center text-xs text-slate-400 mt-1">Encounter cooldown: 2–3 exchanges</div>
                   </>}
                 </div></div>
               );
