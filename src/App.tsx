@@ -4,7 +4,7 @@ import {
   Brain, RefreshCw, Send, ChevronDown, ChevronUp,
   ScrollText, MessageCircle, Eye, Flame
 } from "lucide-react";
-import { LOCATIONS, SHOPS, ASCII_ARTS, NPC_LINES, MONSTERS, TACTICALS, PRE_SESSION } from "./engine/data";
+import { LOCATIONS, LOCATION_ROUTES, SHOPS, ASCII_ARTS, NPC_LINES, MONSTERS, TACTICALS, PRE_SESSION } from "./engine/data";
 import { weightedAquaRoll, userRoll, pick, intoxicationLevel, applyIntoxication, analyze, selectDialogueLine, INITIAL_DESIRES, advanceDesires, dominantDesire, desirePrompt, parseDrinkOffer, parseErisGift, ARRIVAL_LINES } from "./engine/logic";
 
 type Msg =
@@ -314,20 +314,68 @@ export default function App() {
     scheduleTimeout(() => add({ id: nid(), kind: "aqua", text: purifiable ? "Keep it still! My purification is working! Don't let it reach me!" : "Keep going! Protect me while I charge another spell! Choose our next move!", mood: "Panicking" }), 350);
   }
 
+  function findRoute(from: string, to: string): string[] {
+    const queue: { id: string; path: string[] }[] = [{ id: from, path: [] }];
+    const visited = new Set([from]);
+    while (queue.length) {
+      const current = queue.shift()!;
+      if (current.id === to) return current.path;
+      for (const next of LOCATION_ROUTES[current.id] ?? []) {
+        if (visited.has(next)) continue;
+        visited.add(next);
+        queue.push({ id: next, path: [...current.path, next] });
+      }
+    }
+    return [];
+  }
+
+  function walkRoute(route: string[], step: number, travelToken: number) {
+    if (travelToken !== autoTravelTokenRef.current) return;
+    const nextId = route[step];
+    const next = LOCATIONS.find((loc) => loc.id === nextId);
+    if (!next) return;
+
+    // Aqua narrates the next leg from what she sees, then arrives and describes the new scene.
+    const heading = next.direction.toLowerCase();
+    const scenery = next.desc.charAt(0).toLowerCase() + next.desc.slice(1);
+    add({ id: nid(), kind: "aqua", text: `The way to ${next.name} is ${heading}. I can see ${scenery} Let's go, mortal!`, mood: "On the move" });
+    scheduleTimeout(() => {
+      if (travelToken !== autoTravelTokenRef.current) return;
+      locationRef.current = next.id;
+      setLocationId(next.id);
+      pendingNpcRef.current = 0;
+      pendingBattleRef.current = 0;
+      add({ id: nid(), kind: "location", name: next.name, desc: next.desc, icon: next.icon });
+      const arrival = ARRIVAL_LINES[next.id] || next.aquaLine;
+      // Once a step has physically arrived, narrate the place before starting another leg.
+      add({ id: nid(), kind: "aqua", text: arrival, mood: "Arrived" });
+      if (step + 1 < route.length) scheduleTimeout(() => walkRoute(route, step + 1, travelToken), 900);
+    }, 650);
+  }
+
   function moveTo(locId: string) {
     if (locId === locationRef.current) return;
-    const loc = LOCATIONS.find((l) => l.id === locId);
-    if (!loc) return;
+    if (battle) {
+      add({ id: nid(), kind: "aqua", text: "We're in the middle of a fight! Pick a tactic or flee first! I am not leaving until you choose!", mood: "Panicking" });
+      return;
+    }
+    if (dice) {
+      add({ id: nid(), kind: "aqua", text: "We're still in a dice duel! Finish the game before wandering off! A goddess has standards!", mood: "Huffy" });
+      return;
+    }
+    const destination = LOCATIONS.find((loc) => loc.id === locId);
+    if (!destination) return;
+    const route = findRoute(locationRef.current, locId);
+    if (!route.length) {
+      add({ id: nid(), kind: "aqua", text: `I can't find a safe route to ${destination.name}! Let's choose somewhere connected to the road!`, mood: "Confused" });
+      return;
+    }
+
     autoTravelTokenRef.current += 1;
-    locationRef.current = locId;
-    setLocationId(locId);
-    pendingNpcRef.current = 0; // location arrival cancels any delayed NPC entrance
-    pendingBattleRef.current = 0; // and any encounter that was staged on the previous route
-    add({ id: nid(), kind: "location", name: loc.name, desc: loc.desc, icon: loc.icon });
-    const arrival = ARRIVAL_LINES[locId] || loc.aquaLine;
-    scheduleTimeout(() => add({ id: nid(), kind: "aqua", text: arrival, mood: "Cheerful" }), 300);
-    if (loc.outside) setBattleCooldown(0);
-    else setBattle(null);
+    const travelToken = autoTravelTokenRef.current;
+    pendingNpcRef.current = 0;
+    pendingBattleRef.current = 0;
+    walkRoute(route, 0, travelToken);
   }
 
   function buyItem(shopId: string, itemName: string, price: number) {
