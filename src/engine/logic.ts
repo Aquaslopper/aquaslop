@@ -1,4 +1,5 @@
 import { LINES as AUTHORED_LINES, type Desire, type Line as AuthoredLine, type Track } from "./authoredLines.ts";
+import { inferChatTopic, type ChatTopic } from "./chatIntent.ts";
 import { LINES_BY_MOOD, MOOD_BY_ID, type MoodId } from "./mood-pack/index.ts";
 import { CASUAL_LINES_BY_MOOD, type CasualMoodId } from "./mood-pack/casual/index.ts";
 
@@ -74,6 +75,13 @@ export function analyze(input: string): Trigger[] {
   if (/^(hi|hello|hey|greetings)\b/.test(t)) out.push("greeting");
   if (out.length === 0) out.push("generic");
   return out;
+}
+
+/** Only explicit rules feed game state and commands. NLP can suggest a reply topic if they miss. */
+export function interpretChatInput(text: string) {
+  const triggers = analyze(text);
+  const topicHint = triggers[0] === "generic" ? inferChatTopic(text) : undefined;
+  return { triggers, topicHint };
 }
 
 export type DesireKey = "romance" | "reading" | "quest" | "hunger" | "alcohol" | "rest" | "creative" | "social" | "material";
@@ -374,6 +382,7 @@ export function selectDialogueLine(
   currentMood = "",
   recentReplies: string[] = [],
   preferredText?: string,
+  topicHint?: ChatTopic,
 ): DialogueCandidate {
   const moodId = moodCategoryFor(currentMood, tracks);
   const moodLines = LINES_BY_MOOD[moodId];
@@ -392,7 +401,6 @@ export function selectDialogueLine(
   const recent = recentReplies.map((text) => text.toLowerCase());
   const freshCandidates = candidates.filter((candidate) => !recent.some((reply) => reply.includes(candidate.text.toLowerCase())));
   const selectableCandidates = freshCandidates.length ? freshCandidates : candidates;
-  const preferred = preferredText && selectableCandidates.find((candidate) => candidate.text === preferredText);
 
   const trackValues: Record<Track, number> = {
     IRRITATION: tracks.irr,
@@ -418,7 +426,12 @@ export function selectDialogueLine(
       break;
     }
   }
-  // Preserve the game-selected line metadata (desire/track weights); TinyAI changes only text.
+  // An inferred topic changes only the words, not the desire/track roll for this exchange.
+  if (trigger === "generic" && topicHint) {
+    const options = dialogueLineOptions(topicHint, recentReplies);
+    return { ...baseline, text: preferredText && options.includes(preferredText) ? preferredText : pick(options) };
+  }
+  const preferred = preferredText && selectableCandidates.find((candidate) => candidate.text === preferredText);
   return preferred
     ? { ...baseline, text: preferred.text, mood: preferred.mood ?? baseline.mood }
     : baseline;
