@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cinzel", serif;
+  --font-sans: "Inter", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+}
+
+body { font-family: var(--font-sans); background: #071a2e; }
+.font-display { font-family: var(--font-display); }
+.font-mono2 { font-family: var(--font-mono); }
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #1e4a6b; border-radius: 99px; }
+
+@keyframes floaty { 0%,100%{ transform: translateY(0)} 50%{ transform: translateY(-6px)} }
+@keyframes shimmer { 0%{ background-position: -200% 0 } 100%{ background-position: 200% 0 } }
+@keyframes diceShake { 0%,100%{transform: rotate(0)} 25%{transform: rotate(-8deg) scale(1.05)} 75%{transform: rotate(8deg) scale(1.05)} }
+.animate-floaty { animation: floaty 3s ease-in-out infinite; }
+.animate-dice { animation: diceShake .5s ease-in-out; }
+.water-shimmer {
+  background: linear-gradient(110deg, #0ea5e9 0%, #38bdf8 25%, #7dd3fc 50%, #38bdf8 75%, #0ea5e9 100%);
+  background-size: 200% 100%;
+  animation: shimmer 3s linear infinite;
+}
