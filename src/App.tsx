@@ -55,6 +55,8 @@ export default function App() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const pendingBattleRef = useRef(0);
   const pendingNpcRef = useRef(0);
+  const locationRef = useRef(locationId);
+  const autoTravelTokenRef = useRef(0);
   const timersRef = useRef<number[]>([]);
   const scheduleTimeout = (callback: () => void, delay: number) => {
     let timer = 0;
@@ -313,9 +315,11 @@ export default function App() {
   }
 
   function moveTo(locId: string) {
-    if (locId === locationId) return;
+    if (locId === locationRef.current) return;
     const loc = LOCATIONS.find((l) => l.id === locId);
     if (!loc) return;
+    autoTravelTokenRef.current += 1;
+    locationRef.current = locId;
     setLocationId(locId);
     pendingNpcRef.current = 0; // location arrival cancels any delayed NPC entrance
     pendingBattleRef.current = 0; // and any encounter that was staged on the previous route
@@ -365,6 +369,8 @@ export default function App() {
   function processUser(raw: string) {
     const text = raw.trim();
     if (!text) return;
+    const cancelsAutoTravel = /(?:^|\b)(?:wait|hold on|stay here|don't go|do not go|not yet)(?:\b|$)/i.test(text);
+    if (cancelsAutoTravel) autoTravelTokenRef.current += 1;
     add({ id: nid(), kind: "user", text });
     setTyping(true);
     const newExchanges = exchanges + 1;
@@ -513,10 +519,12 @@ export default function App() {
     let boredomMsg: string | null = null;
     let suggestedLocation: string | undefined;
     if (newExchanges >= nextBoredomAt) {
-      const dominant = dominantDesire(tracks.desires, locationId, hasDrink);
-      const prompt = desirePrompt(dominant, locationId);
-      boredomMsg = prompt.text;
-      suggestedLocation = prompt.location === locationId ? undefined : prompt.location;
+      if (!cancelsAutoTravel) {
+        const dominant = dominantDesire(tracks.desires, locationId, hasDrink);
+        const prompt = desirePrompt(dominant, locationId);
+        boredomMsg = prompt.text;
+        suggestedLocation = prompt.location === locationId ? undefined : prompt.location;
+      }
       setNextBoredomAt(newExchanges + 5 + Math.floor(Math.random() * 4));
     }
 
@@ -537,6 +545,14 @@ export default function App() {
         ? { text: applyIntoxication(boredomMsg, drinks), mood: `Desire: ${dominantDesire(tracks.desires, locationId, hasDrink)}` }
         : aquaLineFor(triggers, tracks);
       add({ id: nid(), kind: "aqua", text: response.text, mood: response.mood ?? tracks.newMood, suggestedLocation });
+      if (suggestedLocation && !shouldBattle) {
+        const origin = locationRef.current;
+        const destination = suggestedLocation;
+        const travelToken = ++autoTravelTokenRef.current;
+        scheduleTimeout(() => {
+          if (autoTravelTokenRef.current === travelToken && locationRef.current === origin) moveTo(destination);
+        }, 1100);
+      }
       if (!shouldBattle && location.outside && !battle && battleCooldown === 0 && pendingBattleRef.current === 0 && /(monster|cabbage|crocodile|undead|skeleton|slime|boar)/i.test(response.text) && Math.random() < 0.45) {
         pendingBattleRef.current = 1 + Math.floor(Math.random() * 2);
       }
@@ -571,6 +587,8 @@ export default function App() {
     timersRef.current = [];
     pendingBattleRef.current = 0;
     pendingNpcRef.current = 0;
+    autoTravelTokenRef.current += 1;
+    locationRef.current = "plaza";
     idCounter = 1;
 
     const startingAquaWallet = (Math.floor(Math.random() * 7) + 2) * 100;
@@ -788,7 +806,7 @@ export default function App() {
                   <div className="max-w-[85%] sm:max-w-[75%]">
                     <div className="flex items-center gap-2 mb-1"><span className="text-[10px] font-mono2 tracking-widest text-sky-300">AQUA — GODDESS OF WATER</span>{m.mood && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/25 text-sky-200">{m.mood}</span>}</div>
                     <div className="rounded-2xl rounded-tl-md bg-gradient-to-br from-sky-500/20 to-cyan-500/10 border border-sky-400/25 px-4 py-3 text-sm leading-relaxed text-sky-50 shadow-lg shadow-sky-900/20">{m.text}</div>
-                    {m.suggestedLocation && <button onClick={() => moveTo(m.suggestedLocation!)} className="mt-2 px-3 py-1.5 rounded-full text-xs bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-sky-100">Go to {LOCATIONS.find((loc) => loc.id === m.suggestedLocation)?.name ?? "suggested location"} →</button>}
+                    {m.suggestedLocation && <button onClick={() => moveTo(m.suggestedLocation!)} className="mt-2 px-3 py-1.5 rounded-full text-xs bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-sky-100">Join Aqua at {LOCATIONS.find((loc) => loc.id === m.suggestedLocation)?.name ?? "her destination"} →</button>}
                   </div>
                 </div>
               );
@@ -901,7 +919,7 @@ export default function App() {
             </form>
             <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-[10px] font-mono2 text-slate-500">
               <span>Try: "go to the Tavern" • "roll" (dice) • "1/2/3" (battle) • "show me what you have"</span>
-              <span className="ml-auto">Max 8 sentences • Dialogue only</span>
+              <span className="ml-auto">Aqua may set off on her own • Say “wait” to stop her</span>
             </div>
           </div>
         </main>
