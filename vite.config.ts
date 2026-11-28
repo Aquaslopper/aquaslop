@@ -10,6 +10,9 @@ const __dirname = path.dirname(__filename);
 
 // https://vite.dev/config/
 export default defineConfig({
+  // This repository is published at https://aquaslopper.github.io/aquaslop/.
+  // Use the project subpath for GitHub Pages builds and the root locally.
+  base: process.env.GITHUB_ACTIONS ? "/aquaslop/" : "/",
   plugins: [react(), tailwindcss(), viteSingleFile()],
   resolve: {
     alias: {

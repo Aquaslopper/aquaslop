@@ -481,7 +481,7 @@ export default function App() {
             <div className="p-4 space-y-4">
               <div className="rounded-2xl overflow-hidden border border-sky-800/60">
                 <div className="relative h-36">
-                  <img src="/images/aqua.jpg" alt="Aqua" className="w-full h-full object-cover object-top" />
+                  <img src={`${import.meta.env.BASE_URL}images/aqua.jpg`} alt="Aqua" className="w-full h-full object-cover object-top" />
                   <div className="absolute inset-0 bg-gradient-to-t from-[#081e36] via-transparent to-transparent" />
                   <div className="absolute bottom-2 left-3 right-3 flex items-end justify-between">
                     <div>
@@ -555,7 +555,7 @@ export default function App() {
           {/* Aqua header */}
           <div className="shrink-0 border-b border-sky-900/50 bg-[#0a233f]/60 px-4 py-3 flex items-center gap-3">
             <div className="relative shrink-0">
-              <img src="/images/aqua.jpg" alt="Aqua" className="w-11 h-11 rounded-full object-cover object-top border-2 border-sky-400 shadow-lg shadow-sky-500/30 animate-floaty" />
+              <img src={`${import.meta.env.BASE_URL}images/aqua.jpg`} alt="Aqua" className="w-11 h-11 rounded-full object-cover object-top border-2 border-sky-400 shadow-lg shadow-sky-500/30 animate-floaty" />
               <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 bg-emerald-400 border-2 border-[#0a233f] rounded-full" />
             </div>
             <div className="min-w-0 flex-1">
@@ -613,7 +613,7 @@ export default function App() {
               );
               if (m.kind === "aqua") return (
                 <div key={m.id} className="flex gap-2.5">
-                  <img src="/images/aqua.jpg" alt="" className="w-8 h-8 rounded-full object-cover object-top border border-sky-400/50 shrink-0 mt-1" />
+                  <img src={`${import.meta.env.BASE_URL}images/aqua.jpg`} alt="" className="w-8 h-8 rounded-full object-cover object-top border border-sky-400/50 shrink-0 mt-1" />
                   <div className="max-w-[85%] sm:max-w-[75%]">
                     <div className="flex items-center gap-2 mb-1"><span className="text-[10px] font-mono2 tracking-widest text-sky-300">AQUA — GODDESS OF WATER</span>{m.mood && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/25 text-sky-200">{m.mood}</span>}</div>
                     <div className="rounded-2xl rounded-tl-md bg-gradient-to-br from-sky-500/20 to-cyan-500/10 border border-sky-400/25 px-4 py-3 text-sm leading-relaxed text-sky-50 shadow-lg shadow-sky-900/20">{m.text}</div>
@@ -708,7 +708,7 @@ export default function App() {
               );
               return null;
             })}
-            {typing && <div className="flex gap-2.5"><img src="/images/aqua.jpg" alt="" className="w-8 h-8 rounded-full object-cover object-top border border-sky-400/50" /><div className="rounded-2xl rounded-tl-md bg-sky-500/10 border border-sky-400/20 px-4 py-3 text-sm text-sky-300 flex items-center gap-2"><span className="flex gap-1"><span className="w-1.5 h-1.5 bg-sky-400 rounded-full animate-bounce" /><span className="w-1.5 h-1.5 bg-sky-400 rounded-full animate-bounce" style={{ animationDelay: "0.15s" }} /><span className="w-1.5 h-1.5 bg-sky-400 rounded-full animate-bounce" style={{ animationDelay: "0.3s" }} /></span> Aqua is thinking...</div></div>}
+            {typing && <div className="flex gap-2.5"><img src={`${import.meta.env.BASE_URL}images/aqua.jpg`} alt="" className="w-8 h-8 rounded-full object-cover object-top border border-sky-400/50" /><div className="rounded-2xl rounded-tl-md bg-sky-500/10 border border-sky-400/20 px-4 py-3 text-sm text-sky-300 flex items-center gap-2"><span className="flex gap-1"><span className="w-1.5 h-1.5 bg-sky-400 rounded-full animate-bounce" /><span className="w-1.5 h-1.5 bg-sky-400 rounded-full animate-bounce" style={{ animationDelay: "0.15s" }} /><span className="w-1.5 h-1.5 bg-sky-400 rounded-full animate-bounce" style={{ animationDelay: "0.3s" }} /></span> Aqua is thinking...</div></div>}
           </div>
 
           {/* Quick actions */}
@@ -736,7 +736,7 @@ export default function App() {
         <aside className="hidden xl:flex flex-col border-l border-sky-900/50 bg-[#081e36]/80 overflow-hidden">
           <div className="p-3 border-b border-sky-900/50">
             <div className="rounded-2xl overflow-hidden relative h-28">
-              <img src="/images/axel.jpg" alt="Axel" className="w-full h-full object-cover" />
+              <img src={`${import.meta.env.BASE_URL}images/axel.jpg`} alt="Axel" className="w-full h-full object-cover" />
               <div className="absolute inset-0 bg-gradient-to-t from-[#081e36] to-transparent" />
               <div className="absolute bottom-2 left-3"><div className="font-display font-bold">AXEL</div><div className="text-[10px] font-mono2 tracking-widest text-sky-300">MAP OF THE TOWN • CLICK TO TRAVEL</div></div>
             </div>
