@@ -139,7 +139,7 @@ export default function App() {
     return { irr, eg, fr, gr, newMood, desires: nextDesires };
   }
 
-  function aquaLineFor(triggers: string[], tracks: { irr: number; eg: number; fr: number; gr: number }): { text: string; mood?: string } {
+  function aquaLineFor(triggers: string[], tracks: { irr: number; eg: number; fr: number; gr: number; newMood: string }): { text: string; mood?: string } {
     let primary = triggers[0] || "generic";
     // priority overrides
     if (triggers.includes("useless")) primary = "useless";
@@ -165,7 +165,7 @@ export default function App() {
     else if (triggers.includes("axis_praise")) primary = "axis_praise";
     else if (triggers.includes("greeting")) primary = "greeting";
 
-    const selectedLine = selectDialogueLine(primary, tracks, desires);
+    const selectedLine = selectDialogueLine(primary, tracks, desires, tracks.newMood);
     if (selectedLine.desire && selectedLine.desire !== "NONE") {
       const desireKey = selectedLine.desire.toLowerCase() as keyof typeof INITIAL_DESIRES;
       setDesires((current) => ({ ...current, [desireKey]: Math.min(100, current[desireKey] + 3) }));

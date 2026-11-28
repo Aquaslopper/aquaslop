@@ -1,4 +1,5 @@
 import { LINES as AUTHORED_LINES, type Desire, type Line as AuthoredLine, type Track } from "./authoredLines.ts";
+import { LINES_BY_MOOD, MOOD_BY_ID, type MoodId } from "./mood-pack/index.ts";
 
 export function weightedAquaRoll(): number {
   const r = Math.random() * 100;
@@ -308,7 +309,22 @@ const BASE_LINES: Record<string, string[]> = {
 };
 
 type DialogueState = { irr: number; eg: number; fr: number; gr: number };
-type DialogueCandidate = { text: string; mood?: string; desire?: Desire; track?: Track };
+type DialogueCandidate = { text: string; mood?: string; desire?: Desire; track?: Track; moodBias?: number };
+
+/** Collapse Aqua's live roleplay mood and track levels into the seven supplied line-pack moods. */
+export function moodCategoryFor(mood: string, tracks: DialogueState): MoodId {
+  const value = mood.toLowerCase();
+  if (tracks.irr >= 4 || /full meltdown|tantrum|furious/.test(value)) return "furious";
+  if (/overjoyed|full goddess|delighted/.test(value)) return "delighted";
+  if (/smug|boastful|happy|cheerful/.test(value)) return tracks.eg >= 3 ? "delighted" : "happy";
+  if (/crying|genuinely hurt|panicking|angry/.test(value) || tracks.irr >= 3 || tracks.fr >= 3) return "angry";
+  if (/huffy|indignant|nervous|jealous|petty|annoyed/.test(value)) return "annoyed";
+  if (/rested|at ease|softened|tired|content|calm|longing for home/.test(value)) return "content";
+  if (tracks.irr >= 1 || tracks.fr >= 1) return "annoyed";
+  if (tracks.eg >= 3) return "delighted";
+  if (tracks.eg >= 1) return "happy";
+  return "neutral";
+}
 
 const AUTHORED_BY_TRIGGER = AUTHORED_LINES.reduce<Record<string, AuthoredLine[]>>((groups, line) => {
   (groups[line.trigger] ??= []).push(line);
@@ -328,10 +344,15 @@ export function selectDialogueLine(
   trigger: string,
   tracks: DialogueState,
   desires: DesireLevels,
+  currentMood = "",
 ): DialogueCandidate {
+  const moodId = moodCategoryFor(currentMood, tracks);
+  const moodLines = LINES_BY_MOOD[moodId];
+  const moodLine = moodLines.length ? pick(moodLines) : undefined;
   const candidates: DialogueCandidate[] = [
     ...(BASE_LINES[trigger] ?? BASE_LINES.generic).map((text) => ({ text })),
     ...(AUTHORED_BY_TRIGGER[trigger] ?? []).map(({ text, mood, desire, track }) => ({ text, mood, desire, track })),
+    ...(moodLine ? [{ text: moodLine.text, mood: MOOD_BY_ID[moodId].label, moodBias: 2 }] : []),
   ];
   if (!candidates.length) return { text: pick(BASE_LINES.generic) };
 
@@ -347,7 +368,7 @@ export function selectDialogueLine(
     const desireWeight = candidate.desire && candidate.desire !== "NONE"
       ? (desireValues[candidate.desire.toLowerCase()] ?? 0) * 0.004
       : 0;
-    return { candidate, weight: 1 + trackWeight + desireWeight };
+    return { candidate, weight: (candidate.moodBias ?? 1) * (1 + trackWeight + desireWeight) };
   });
   const total = weighted.reduce((sum, item) => sum + item.weight, 0);
   let roll = Math.random() * total;
