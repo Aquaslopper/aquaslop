@@ -454,7 +454,7 @@ export default function App() {
   const intoxicationPct = Math.min(100, (drinks / 60) * 100);
 
   return (
-    <div className="h-screen flex flex-col bg-[#071a2e] text-slate-100 overflow-hidden">
+    <div className="h-screen h-dvh flex flex-col bg-[#071a2e] text-slate-100 overflow-hidden">
       {/* Header */}
       <header className="h-14 shrink-0 border-b border-sky-900/60 bg-[#0a233f]/90 backdrop-blur flex items-center justify-between px-4 z-20">
         <div className="flex items-center gap-3">
@@ -474,7 +474,7 @@ export default function App() {
         </div>
       </header>
 
-      <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[300px_minmax(0,1fr)_340px] overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[300px_minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] overflow-hidden">
         {/* LEFT: Engine */}
         {showEngine && (
           <aside className="hidden lg:flex flex-col border-r border-sky-900/50 bg-[#081e36]/80 overflow-y-auto">
@@ -551,7 +551,7 @@ export default function App() {
         )}
 
         {/* CENTER: Chat */}
-        <main className="flex flex-col min-w-0 bg-[#071a2e]">
+        <main className="flex flex-col min-w-0 min-h-0 bg-[#071a2e]">
           {/* Aqua header */}
           <div className="shrink-0 border-b border-sky-900/50 bg-[#0a233f]/60 px-4 py-3 flex items-center gap-3">
             <div className="relative shrink-0">
@@ -569,7 +569,7 @@ export default function App() {
           </div>
 
           {/* Messages */}
-          <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 sm:px-4 py-4 space-y-3 bg-[radial-gradient(ellipse_at_top,rgba(14,165,233,0.08),transparent_60%)]">
+          <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-4 py-4 space-y-3 bg-[radial-gradient(ellipse_at_top,rgba(14,165,233,0.08),transparent_60%)]">
             {messages.map((m) => {
               if (m.kind === "presession") return (
                 <div key={m.id} className="rounded-2xl border border-amber-500/30 bg-[#1a1207]/90 overflow-hidden">
