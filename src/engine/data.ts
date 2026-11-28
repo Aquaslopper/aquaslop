@@ -172,6 +172,33 @@ export const TACTICALS = [
   ["[1] Hit it from behind — it's slow and stupid like Kazuma!", "[2] I will use my divine power — but you must protect me!", "[3] Hide behind that boulder — a goddess commands it!"],
 ];
 
+// Physical neighbor links: travel routes are walked one location at a time, never teleported.
+export const LOCATION_ROUTES: Record<string, string[]> = {
+  plaza: ["guild", "shopping", "axis", "gates"],
+  guild: ["plaza", "tavern", "shopping", "cemetery", "townhall"],
+  tavern: ["guild", "shopping"],
+  shopping: ["plaza", "guild", "wiz", "blacksmith", "succubus"],
+  wiz: ["shopping"],
+  axis: ["plaza", "eris"],
+  eris: ["axis", "townhall"],
+  stables: ["gates", "mansion"],
+  mansion: ["stables", "dustiness", "plaza"],
+  cemetery: ["guild", "gates"],
+  blacksmith: ["shopping", "bathhouse"],
+  bathhouse: ["blacksmith", "hotsprings", "gates"],
+  hotsprings: ["bathhouse", "plaza"],
+  dustiness: ["mansion"],
+  townhall: ["guild", "eris", "gates"],
+  lake: ["gates"],
+  cabbage: ["gates"],
+  succubus: ["shopping"],
+  gates: ["plaza", "stables", "cemetery", "bathhouse", "lake", "cabbage", "belzerg", "townhall"],
+  belzerg: ["gates", "longroad"],
+  longroad: ["belzerg", "valley"],
+  valley: ["longroad", "alcanretia"],
+  alcanretia: ["valley"],
+};
+
 export const PRE_SESSION = {
   tracks: "Irritation (Tantrum) • Ego (Full Goddess Mode) • Fear (Full Meltdown) • Greed (Obsessed)",
   integrity: "Standalone local simulation: keyword rules, tracked state, and authored dialogue. The prompt is guidance, not executable AI code.",
