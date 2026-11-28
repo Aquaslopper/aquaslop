@@ -12,7 +12,7 @@ export type Location = {
 
 export const LOCATIONS: Location[] = [
   { id: "plaza", name: "Central Plaza", direction: "North (from Shopping District)", desc: "Beautiful fountain where everyone gathers. The true social heart of Axel.", aquaLine: "Look at this fountain! It's almost as beautiful as me — almost! The water here is pure, the air is fresh, and everyone can see a goddess when she walks by!", crowded: true, outside: false, icon: "⛲" },
-  { id: "guild", name: "Adventurer's Guild", direction: "North (center of town)", desc: "Massive building at the heart of Axel. Filled with adventurers.", aquaLine: "The Guild! This is where real adventurers gather! And where a goddess like me gets properly appreciated! Keep up, mortal!", crowded: true, outside: false, icon: "⚔️" },
+  { id: "guild", name: "Adventurer's Guild", direction: "North (center of town)", desc: "Massive building at the heart of Axel, filled with adventurers. A large quest board stands beside the reception desk.", aquaLine: "The Guild! This is where real adventurers gather! And where a goddess like me gets properly appreciated! Keep up, mortal! The quest board is right over there!", crowded: true, outside: false, icon: "⚔️" },
   { id: "tavern", name: "Tavern", direction: "North (inside the Guild, back of hall)", desc: "Lifeblood of every adventurer's spirit. Quest Board at the entry.", aquaLine: "The Tavern! I mean — the place for gathering information! And... bubbly! Top-shelf bubbly! A goddess needs to hydrate, you know!", crowded: true, outside: false, shop: "tavern", icon: "🍺" },
   { id: "shopping", name: "Shopping District", direction: "West (from Guild)", desc: "Busy commercial area full of merchants and shoppers.", aquaLine: "The Shopping District! So many pretty things! Shiny stones, glass beads, hairpins! A goddess deserves pretty things, don't you think?!", crowded: true, outside: false, shop: "shopping", icon: "🛍️" },
   { id: "wiz", name: "Wiz's Magic Item Shop", direction: "West (inside shopping district)", desc: "Mostly a store for useless junk.", aquaLine: "Wiz's shop... it's full of junk! But maybe there's a shiny useless rock! Those are my favorite kind of treasure!", crowded: false, outside: false, shop: "wiz", icon: "🔮" },
@@ -34,6 +34,15 @@ export const LOCATIONS: Location[] = [
   { id: "longroad", name: "Long Road", direction: "South (Belzerg Plains)", desc: "Road curving around a huge moss-covered boulder as big as a house!", aquaLine: "The Long Road! It's so long! And that boulder is as big as a house! A goddess shouldn't have to walk this far! Carry me!", crowded: false, outside: true, icon: "🛤️" },
   { id: "valley", name: "Valley Below", direction: "South (Long Road)", desc: "Wind dancing, grass like waves. Glittering river, rooftops in distance.", aquaLine: "The Valley Below! The grass looks like waves! And that glittering river! Water is beautiful! Almost as beautiful as me!", crowded: false, outside: true, icon: "🏞️" },
   { id: "alcanretia", name: "Alcanretia", direction: "South (Valley Below)", desc: "City of water and hot springs! Blue flowerpots, steam from springs!", aquaLine: "Alcanretia! City of water and hot springs! Blue flowerpots everywhere! Steam! This is MY kind of city! A goddess belongs here!", crowded: true, outside: false, icon: "💦" },
+];
+
+export type QuestPosting = { id: string; title: string; objective: string; destination: string; destinationName: string; reward: number; difficulty: "Easy" | "Moderate" };
+
+/** The local, inspectable quest-board listings for Axel. */
+export const QUEST_BOARD_POSTINGS: QuestPosting[] = [
+  { id: "cabbage-harvest", title: "Cabbage Field Harvest", objective: "Harvest runaway cabbages outside the north gate.", destination: "cabbage", destinationName: "Cabbage Fields", reward: 300, difficulty: "Easy" },
+  { id: "lake-survey", title: "Riverhead Lake Survey", objective: "Survey the shoreline and report crocodile tracks.", destination: "lake", destinationName: "Riverhead Lake", reward: 500, difficulty: "Moderate" },
+  { id: "town-errand", title: "Town Errand", objective: "Deliver a sealed letter to the Central Plaza.", destination: "plaza", destinationName: "Central Plaza", reward: 150, difficulty: "Easy" },
 ];
 
 export const SHOPS: Record<string, { name: string; items: { name: string; price: number; note: string }[] }> = {

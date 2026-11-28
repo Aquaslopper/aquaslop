@@ -4,7 +4,7 @@ import {
   Brain, RefreshCw, Send, ChevronDown, ChevronUp,
   ScrollText, MessageCircle, Eye, Flame
 } from "lucide-react";
-import { LOCATIONS, LOCATION_ROUTES, SHOPS, ASCII_ARTS, NPC_LINES, MONSTERS, TACTICALS, PRE_SESSION } from "./engine/data";
+import { LOCATIONS, LOCATION_ROUTES, QUEST_BOARD_POSTINGS, SHOPS, ASCII_ARTS, NPC_LINES, MONSTERS, TACTICALS, PRE_SESSION } from "./engine/data";
 import { weightedAquaRoll, userRoll, pick, intoxicationLevel, applyIntoxication, analyze, selectDialogueLine, INITIAL_DESIRES, advanceDesires, dominantDesire, planAutonomy, parseDrinkOffer, parseErisGift, ARRIVAL_LINES, type AutonomyPlan, type WantItem } from "./engine/logic";
 
 type Msg =
@@ -54,6 +54,7 @@ export default function App() {
   const [nextBoredomAt, setNextBoredomAt] = useState(() => 5 + Math.floor(Math.random() * 4));
   const [showPresession, setShowPresession] = useState(true);
   const [showEngine, setShowEngine] = useState(true);
+  const [showQuestBoard, setShowQuestBoard] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const pendingBattleRef = useRef(0);
   const pendingNpcRef = useRef(0);
@@ -76,6 +77,10 @@ export default function App() {
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [messages, typing]);
+
+  useEffect(() => {
+    setShowQuestBoard(locationId === "guild" || locationId === "tavern");
+  }, [locationId]);
 
   useEffect(() => {
     // initial session
@@ -484,8 +489,9 @@ export default function App() {
 
   function performAutonomyAction(plan: AutonomyPlan) {
     if (plan.operation === "read_quest_board") {
+      setShowQuestBoard(true);
       add({ id: nid(), kind: "aqua", text: "There! The quest board! I'm reading it myself, thank you very much. Let's see... easy jobs, good rewards, and absolutely no toads!", mood: "Curious" });
-      add({ id: nid(), kind: "activity", category: plan.category, title: "Quest Board — Axel Adventurers' Guild", details: ["Cabbage Field Harvest — clear a patch of troublesome vegetables · 300 Eris", "Riverhead Lake Survey — investigate the crocodile scales · 500 Eris", "Town Errand — deliver a sealed letter across Axel · 150 Eris"] });
+      add({ id: nid(), kind: "activity", category: plan.category, title: "Quest Board — Axel Adventurers' Guild", details: QUEST_BOARD_POSTINGS.map((quest) => `${quest.title} — ${quest.objective} · ${quest.reward} Eris (${quest.destinationName})`) });
       setDesires((current) => ({ ...current, reading: Math.max(0, current.reading - 35), quest: Math.max(0, current.quest - 20) }));
       return;
     }
@@ -901,11 +907,24 @@ export default function App() {
               <div className="flex items-center gap-2 flex-wrap"><span className="font-display font-bold tracking-wide">AQUA</span><span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-mono2">GODDESS OF WATER</span><span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 border border-white/10 font-mono2 text-slate-300">{location.icon} {location.name}</span></div>
               <div className="text-xs text-sky-300/80 truncate">Dialogue only — no asterisks. Her words paint the world. <span className="text-slate-400">You are the Fellow Adventurer / Narrator.</span></div>
             </div>
+            {(locationId === "guild" || locationId === "tavern") && <button onClick={() => setShowQuestBoard((visible) => !visible)} className="shrink-0 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/30 text-[10px] text-amber-100 flex items-center gap-1.5"><ScrollText className="w-3.5 h-3.5" /> {showQuestBoard ? "Hide Board" : "Quest Board"}</button>}
             <div className="hidden sm:flex items-center gap-1.5 shrink-0">
               <span className="text-[10px] font-mono2 px-2 py-1 rounded-lg bg-black/30 border border-white/10">💧 {aquaWallet} Eris</span>
               <span className="text-[10px] font-mono2 px-2 py-1 rounded-lg bg-black/30 border border-white/10">⚔️ {userWallet} Eris</span>
             </div>
           </div>
+
+          {showQuestBoard && (locationId === "guild" || locationId === "tavern") && <section className="shrink-0 mx-3 mt-3 rounded-xl border border-amber-500/30 bg-[#1c1609]/95 p-3 shadow-lg shadow-amber-950/20" aria-label="Axel quest board">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div><div className="flex items-center gap-2 text-amber-200 font-semibold"><ScrollText className="w-4 h-4 text-amber-400" /> AXEL QUEST BOARD</div><div className="text-[10px] text-amber-100/60 mt-0.5">{locationId === "guild" ? "Beside the Adventurers' Guild reception desk" : "At the Tavern entrance"} · Open postings</div></div>
+              <span className="text-[9px] px-2 py-1 rounded-full bg-amber-500/10 border border-amber-400/20 text-amber-200">{QUEST_BOARD_POSTINGS.length} JOBS</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">{QUEST_BOARD_POSTINGS.map((quest) => <article key={quest.id} className="rounded-lg border border-amber-500/15 bg-black/25 p-2.5">
+              <div className="flex items-start justify-between gap-2"><h3 className="text-xs font-semibold text-amber-100">{quest.title}</h3><span className="shrink-0 text-[9px] text-slate-400">{quest.difficulty}</span></div>
+              <p className="text-[11px] leading-snug text-slate-300 mt-1">{quest.objective}</p>
+              <div className="flex items-center justify-between gap-2 mt-2"><span className="text-[10px] font-mono2 text-emerald-300">Reward: {quest.reward} Eris</span><button onClick={() => moveTo(quest.destination)} className="text-[10px] px-2 py-1 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/20 text-sky-100">Go to site →</button></div>
+            </article>)}</div>
+          </section>}
 
           {/* Messages */}
           <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-4 py-4 space-y-3 bg-[radial-gradient(ellipse_at_top,rgba(14,165,233,0.08),transparent_60%)]">
