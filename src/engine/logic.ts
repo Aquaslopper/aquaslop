@@ -1,5 +1,6 @@
 import { LINES as AUTHORED_LINES, type Desire, type Line as AuthoredLine, type Track } from "./authoredLines.ts";
 import { LINES_BY_MOOD, MOOD_BY_ID, type MoodId } from "./mood-pack/index.ts";
+import { CASUAL_LINES_BY_MOOD, type CasualMoodId } from "./mood-pack/casual/index.ts";
 
 export function weightedAquaRoll(): number {
   const r = Math.random() * 100;
@@ -326,6 +327,24 @@ export function moodCategoryFor(mood: string, tracks: DialogueState): MoodId {
   return "neutral";
 }
 
+/** Map live conversational state to the second pack's ten finer-grained mood bands. */
+export function casualMoodCategoryFor(mood: string, tracks: DialogueState, desires: DesireLevels): CasualMoodId {
+  const value = mood.toLowerCase();
+  if (tracks.irr >= 4 || /full meltdown|tantrum|furious/.test(value)) return "furious";
+  if (/crying|genuinely hurt|indignant|jealous|petty|sulky|sniff/.test(value) || tracks.irr >= 3) return "sulky";
+  if (/huffy|frustrated|annoyed/.test(value) || tracks.irr >= 2) return "annoyed";
+  if (/restless|on the move|nervous|panicking|impatient|confused/.test(value) || tracks.fr >= 2 || desires.quest >= 75 || desires.creative >= 75) return "restless";
+  if (/overjoyed|ecstatic|full goddess/.test(value) || tracks.eg >= 3) return "ecstatic";
+  if (/delighted|cheerful/.test(value) && !/bored/.test(value) || tracks.eg === 2) return "delighted";
+  if (/pleased|smug|boastful/.test(value) || tracks.eg === 1) return "pleased";
+  if (/rested|at ease|softened|tired|content|calm|longing for home/.test(value) || desires.rest >= 75) return "content";
+  if (/playful|sociable|curious/.test(value) || desires.social >= 65 || desires.romance >= 65) return "playful";
+  if (/bored|cheerful/.test(value)) return "bored";
+  if (tracks.fr >= 1 || desires.quest >= 60 || desires.creative >= 60) return "restless";
+  if (tracks.eg > 0) return "pleased";
+  return "bored";
+}
+
 const AUTHORED_BY_TRIGGER = AUTHORED_LINES.reduce<Record<string, AuthoredLine[]>>((groups, line) => {
   (groups[line.trigger] ??= []).push(line);
   return groups;
@@ -349,10 +368,15 @@ export function selectDialogueLine(
   const moodId = moodCategoryFor(currentMood, tracks);
   const moodLines = LINES_BY_MOOD[moodId];
   const moodLine = moodLines.length ? pick(moodLines) : undefined;
+  const casualMoodId = casualMoodCategoryFor(currentMood, tracks, desires);
+  const casualMoodLines = CASUAL_LINES_BY_MOOD[casualMoodId];
+  // This pack is explicitly authored as casual/generic dialogue; keep direct trigger replies intact.
+  const casualLine = trigger === "generic" && casualMoodLines.length ? pick(casualMoodLines) : undefined;
   const candidates: DialogueCandidate[] = [
     ...(BASE_LINES[trigger] ?? BASE_LINES.generic).map((text) => ({ text })),
     ...(AUTHORED_BY_TRIGGER[trigger] ?? []).map(({ text, mood, desire, track }) => ({ text, mood, desire, track })),
     ...(moodLine ? [{ text: moodLine.text, mood: MOOD_BY_ID[moodId].label, moodBias: 2 }] : []),
+    ...(casualLine ? [{ text: casualLine.text, mood: casualLine.mood, desire: casualLine.desire, track: casualLine.track, moodBias: 2 }] : []),
   ];
   if (!candidates.length) return { text: pick(BASE_LINES.generic) };
 
