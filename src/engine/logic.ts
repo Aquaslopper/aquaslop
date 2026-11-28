@@ -130,19 +130,41 @@ export function dominantDesire(desires: DesireLevels, locationId: string, hasDri
   return (Object.entries(scores) as [DesireKey, number][]).sort((a, b) => b[1] - a[1])[0][0];
 }
 
-export function desirePrompt(desire: DesireKey, locationId: string): { text: string; location?: string } {
-  const prompts: Record<DesireKey, { text: string; location?: string }> = {
-    romance: { text: "You know, mortal... it's nice when someone actually listens to a goddess. Stay with me a little longer, and tell me what you admire most!" },
-    reading: { text: "That quest board is practically begging to be read! Come on, let's see what ridiculous jobs the Guild has posted!", location: "guild" },
-    quest: { text: "I'm restless! Let's find an easy quest and earn some Eris. I shall provide divine support, obviously!", location: "guild" },
-    hunger: { text: "All this adventuring talk made me hungry! Let's get something to eat before a goddess faints dramatically!", location: "tavern" },
-    alcohol: { text: "A goddess could really use a drink... unless we're at home, where the couch and quiet are better. Let's go to the tavern!", location: "tavern" },
-    rest: { text: "Uuuu... it's been a long day. I want my couch, my stones, and some peace. Let's go home!", location: "mansion" },
-    creative: { text: "Look at that light! I suddenly feel inspired to make something beautiful. Find me a quiet place and some time!", location: locationId === "mansion" ? undefined : "mansion" },
-    social: { text: "It's too quiet! A goddess needs an audience. Let's go somewhere lively and find people who appreciate me!", location: "plaza" },
-    material: { text: "I saw something shiny! I need to browse the shops. This is a matter of divine importance!", location: "shopping" },
-  };
-  return prompts[desire];
+export type AutonomyCategory = "going_somewhere" | "doing_something" | "want_something";
+export type WantItem = { name: string; price: number; kind: "food" | "drink" | "item"; drinks?: number };
+export type AutonomyOperation = "read_quest_board" | "rest" | "paint" | "socialize" | "quiet_time";
+export type AutonomyPlan = {
+  category: AutonomyCategory;
+  desire: DesireKey;
+  text: string;
+  destination?: string;
+  operation?: AutonomyOperation;
+  want?: WantItem;
+};
+
+/** Bind a dominant desire to one explicit autonomy category and a concrete follow-through. */
+export function planAutonomy(desire: DesireKey, locationId: string): AutonomyPlan {
+  const travel = (destination: string) => locationId === destination ? undefined : destination;
+  switch (desire) {
+    case "quest":
+      return { category: "going_somewhere", desire, text: "I'm going to the Adventurers' Guild. I want to see what jobs are posted—and I am only accepting the easy ones!", destination: travel("guild"), operation: "read_quest_board" };
+    case "reading":
+      return { category: "doing_something", desire, text: "I'm going to read the quest board. There has to be something interesting on it, and I'm not letting you read it for me this time!", destination: travel("guild"), operation: "read_quest_board" };
+    case "hunger":
+      return { category: "want_something", desire, text: "I want a proper tavern meal. A goddess cannot make divine decisions on an empty stomach!", destination: travel("tavern"), want: { name: "Tavern Meal", price: 200, kind: "food" } };
+    case "alcohol":
+      return { category: "want_something", desire, text: "I want a glass of premium wine. I know exactly what I like, and I am going to get it!", destination: travel("tavern"), want: { name: "Premium Wine", price: 500, kind: "drink", drinks: 5 } };
+    case "rest":
+      return { category: "doing_something", desire, text: "I'm going home to rest. No quests, no crowds, no one calling me useless—just my couch and a little peace!", destination: travel("mansion"), operation: "rest" };
+    case "creative":
+      return { category: "doing_something", desire, text: "I want to paint something. A goddess needs a quiet place and a proper canvas for her genius!", destination: travel("mansion"), operation: "paint" };
+    case "social":
+      return { category: "doing_something", desire, text: "I want company! Let's find a lively place. Someone here must appreciate having a goddess around!", destination: ["plaza", "guild", "tavern", "shopping", "gates", "alcanretia"].includes(locationId) ? undefined : "plaza", operation: "socialize" };
+    case "material":
+      return { category: "want_something", desire, text: "I want a smooth river stone. A shiny one! I'm going to find one, and no, it is not silly to be excited about a rock!", destination: travel("shopping"), want: { name: "Shiny Smooth River Stone", price: 150, kind: "item" } };
+    case "romance":
+      return { category: "doing_something", desire, text: "Let's have a quiet moment together. No errands, no demands—just stay with me and tell me something real about yourself.", destination: ["mansion", "hotsprings"].includes(locationId) ? undefined : "mansion", operation: "quiet_time" };
+  }
 }
 
 export type DrinkOffer = { name: string; price: number; drinks: number };
